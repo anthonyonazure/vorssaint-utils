@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import ServiceManagement
 import SwiftUI
 
 /// The Cleaner's startup tab: the launch agents that start with your Mac, with
@@ -10,7 +11,9 @@ struct StartupItemsView: View {
     @ObservedObject private var manager = StartupItemsManager.shared
 
     private var mine: [StartupItemsManager.Item] { manager.items.filter(\.isUserAgent) }
-    private var shared: [StartupItemsManager.Item] { manager.items.filter { !$0.isUserAgent } }
+    private var shared: [StartupItemsManager.Item] { manager.items.filter { !$0.isUserAgent && !$0.isDaemon } }
+    private var daemons: [StartupItemsManager.Item] { manager.items.filter(\.isDaemon) }
+    private var safety: CleanerSafetyStrings { FeatureStrings.cleanerSafety(l10n.language) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,6 +23,8 @@ struct StartupItemsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
+                Button(safety.startupOpenSettings) { SMAppService.openSystemSettingsLoginItems() }
+                    .fixedSize()
                 Button(l10n.s.startupRefresh) { manager.refresh() }
                     .disabled(manager.isLoading)
                     .fixedSize()
@@ -43,6 +48,9 @@ struct StartupItemsView: View {
                     if !shared.isEmpty {
                         Section(l10n.s.startupShared) { ForEach(shared) { row($0) } }
                     }
+                    StartupBackgroundSections(entries: manager.backgroundItems,
+                                              unreadable: manager.backgroundItemsUnreadable,
+                                              daemons: daemons)
                 }
                 .listStyle(.inset)
             }

@@ -7,8 +7,9 @@ import Foundation
 /// Reads the login items and background items macOS lists under System
 /// Settings › General › Login Items: apps set to open at login, the login
 /// helpers and background agents apps register (SMAppService), and the
-/// system-wide services they install. macOS keeps them in a store any user
-/// may read; nothing here asks for a password or changes anything. The store
+/// system-wide services they install. macOS keeps them in a store that an app
+/// with Full Disk Access may read; without it the read is refused quietly, no
+/// prompt appears, and nothing here asks for a password or changes anything. The store
 /// is not a public format, so it is decoded strictly: anything unexpected
 /// makes the read fail, and the tab then says so and offers the Settings pane.
 enum BackgroundItemsSupport {

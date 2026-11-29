@@ -195,28 +195,47 @@ struct AppPickerView: View {
 
     /// Fills in sizes and last-used dates after the list is already on screen,
     /// a few apps at a time, so a big Applications folder never holds it up.
+    /// The size is the whole footprint: the bundle plus the data the app keeps
+    /// elsewhere. An app running now or set to open at login is marked in use.
     private func measureUsage(of loaded: [InstalledApps.InstalledApp]) {
         usageCancellation.cancel()
         usageCancellation = CleanerSupport.ScanCancellation()
         let cancellation = usageCancellation
+        let everyApp = apps.isEmpty ? loaded : apps
+        let running = AppFootprintScanner.runningApps()
+        let includeContainers = Permissions.shared.fullDiskAccess
         DispatchQueue.global(qos: .utility).async {
-            var batch: [String: (size: Int64, lastUsed: Date?)] = [:]
+            let login = AppFootprintScanner.appsStartingAtLogin()
+            let footprint = AppFootprintScanner(apps: everyApp, includeContainers: includeContainers,
+                                                cancel: cancellation)
+            var batch: [String: InstalledApps.InstalledApp] = [:]
             func publish() {
                 let chunk = batch
                 batch = [:]
                 DispatchQueue.main.async {
                     for index in apps.indices {
-                        guard let usage = chunk[apps[index].id] else { continue }
-                        apps[index].size = usage.size
-                        apps[index].lastUsed = usage.lastUsed
+                        guard let measured = chunk[apps[index].id] else { continue }
+                        apps[index].size = measured.size
+                        apps[index].lastUsed = measured.lastUsed
+                        apps[index].dataSize = measured.dataSize
+                        apps[index].dataSizeIsPartial = measured.dataSizeIsPartial
+                        apps[index].activity = measured.activity
                     }
                 }
             }
             for app in loaded {
-                // Closing the picker stops the walk inside the bundle being
-                // measured, and the half-counted size is dropped, not shown.
-                guard let usage = InstalledApps.usage(of: app.url, cancel: cancellation) else { return }
-                batch[app.id] = usage
+                // Closing the picker stops the walk inside the bundle or data
+                // being measured, and the half-counted size is dropped, not shown.
+                guard let usage = InstalledApps.usage(of: app.url, cancel: cancellation),
+                      let data = footprint.dataSize(of: app, cancel: cancellation) else { return }
+                var measured = app
+                measured.size = usage.size
+                measured.lastUsed = usage.lastUsed
+                measured.dataSize = data
+                measured.dataSizeIsPartial = footprint.isPartial
+                measured.activity = AppUsageOrder.activity(of: app.url, bundleID: app.bundleID,
+                                                           running: running, login: login)
+                batch[app.id] = measured
                 if batch.count >= 8 { publish() }
             }
             publish()
@@ -230,11 +249,30 @@ private struct AppPickerRow: View {
     var compact: Bool
     var showsUsage = false
 
+    private var safety: CleanerSafetyStrings { FeatureStrings.cleanerSafety(l10n.language) }
+
+    /// "Running now", "Opens at login", "Last used: <date>" or "Last used: unknown".
+    private func usageText(time: Date.FormatStyle.TimeStyle) -> String? {
+        switch AppUsageOrder.lastUsed(app) {
+        case .active(.running)?: return safety.runningNow
+        case .active(.opensAtLogin)?: return safety.opensAtLogin
+        case let .date(date)?:
+            return String(format: l10n.s.uninstallerLastUsedFormat, date.formatted(date: .abbreviated, time: time))
+        case .unknown?: return safety.lastUsedUnknown
+        case nil: return nil
+        }
+    }
+
     private var lastUsedHelp: String {
-        guard showsUsage, app.size != nil else { return "" }
-        guard let lastUsed = app.lastUsed else { return l10n.s.uninstallerNeverUsed }
-        return String(format: l10n.s.uninstallerLastUsedFormat,
-                      lastUsed.formatted(date: .abbreviated, time: .shortened))
+        guard showsUsage, let size = app.size else { return "" }
+        var lines = [usageText(time: .shortened) ?? ""]
+        if let data = app.dataSize {
+            lines.append(String(format: safety.footprintFormat,
+                                ByteCountFormatter.string(fromByteCount: size, countStyle: .file),
+                                ByteCountFormatter.string(fromByteCount: data, countStyle: .file)))
+        }
+        if app.dataSizeIsPartial { lines.append(safety.footprintPartial) }
+        return lines.joined(separator: "\n")
     }
 
     var body: some View {
@@ -255,11 +293,20 @@ private struct AppPickerRow: View {
             }
             Spacer(minLength: 0)
             if showsUsage {
-                if let size = app.size {
-                    Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                        .font(.system(size: compact ? 10 : 11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                if let total = app.totalSize {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                             + (app.dataSizeIsPartial ? "+" : ""))
+                            .font(.system(size: compact ? 10 : 11.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        if let usage = usageText(time: .omitted) {
+                            Text(usage)
+                                .font(.system(size: compact ? 8.5 : 10))
+                                .foregroundStyle(app.activity == nil ? .tertiary : .secondary)
+                                .lineLimit(1)
+                        }
+                    }
                 } else {
                     ProgressView().controlSize(.mini)
                 }
@@ -276,37 +323,22 @@ private struct AppPickerRow: View {
     }
 }
 
-/// How the uninstaller's app list is ordered. Size puts the biggest first;
-/// last used puts the apps opened longest ago (or never) first, so the ones
-/// nobody needs are at the top. Apps still being measured always sit last.
+/// How the uninstaller's app list is ordered. Size puts the biggest total
+/// footprint first; last used puts the apps opened longest ago first, so the
+/// ones nobody needs are at the top, and keeps apps in use or with no recorded
+/// date out of that top (see `AppUsageOrder`). Apps still being measured
+/// always sit last.
 enum AppListSort: Hashable {
     case name, size, lastUsed
-
-    /// Ties always fall back to the name, so rows never swap places at random.
-    private static func byName(_ lhs: InstalledApps.InstalledApp, _ rhs: InstalledApps.InstalledApp) -> Bool {
-        lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-    }
 
     static func sorted(_ apps: [InstalledApps.InstalledApp], by order: AppListSort) -> [InstalledApps.InstalledApp] {
         switch order {
         case .name:
             return apps
         case .size:
-            return apps.sorted { lhs, rhs in
-                let (a, b) = (lhs.size ?? -1, rhs.size ?? -1)
-                return a != b ? a > b : byName(lhs, rhs)
-            }
+            return AppUsageOrder.bySize(apps)
         case .lastUsed:
-            return apps.sorted { lhs, rhs in
-                switch (lhs.size, rhs.size) {
-                case (nil, nil): return byName(lhs, rhs)
-                case (nil, _): return false
-                case (_, nil): return true
-                default:
-                    let (a, b) = (lhs.lastUsed ?? .distantPast, rhs.lastUsed ?? .distantPast)
-                    return a != b ? a < b : byName(lhs, rhs)
-                }
-            }
+            return AppUsageOrder.byLastUsed(apps)
         }
     }
 }

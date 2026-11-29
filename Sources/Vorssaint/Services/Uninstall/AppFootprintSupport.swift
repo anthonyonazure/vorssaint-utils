@@ -135,8 +135,16 @@ enum AppFootprint {
             } else {
                 matching = folder.allowsNameMatches ? identity : UninstallerSupport.technicalIdentity(identity)
             }
+            // Every match the uninstaller ticks by default names one of the
+            // app's identifiers or groups, so entries that name none of them
+            // (nor a team, which can claim an entry without ticking it) are
+            // left out before the matcher runs. The answer is the same; it is
+            // the difference between a minute and a few seconds for a full list.
+            let needles = (matching.bundleIDs.union(matching.groupIDs).union(matching.teamIDs)).map { $0.lowercased() }
+            guard matching.bundleIDs.count + matching.groupIDs.count > 0 else { continue }
+            let entries = pruned(listing.entries, needles: needles)
             var claimed = Set<String>()
-            for hit in UninstallerSupport.leftoverHitRecords(listings: listing.entries, identity: matching,
+            for hit in UninstallerSupport.leftoverHitRecords(listings: entries, identity: matching,
                                                              extraChildDepth: folder.extraChildDepth,
                                                              crashReporter: folder.crashReporter) {
                 claimed.insert(hit.path)
@@ -144,13 +152,31 @@ enum AppFootprint {
                 found.append(hit.path.split(separator: "/").reduce(folder.url) { $0.appendingPathComponent(String($1)) })
             }
             for entry in listing.entries where !claimed.contains(entry.name) {
-                guard let id = listing.containerIDs[entry.name],
+                guard let id = listing.containerIDs[entry.name], contains(id, needles),
                       UninstallerSupport.containerMetadataMatches(id, identity: matching) == .exact,
                       hasOwner(id, identity: matching) || hasOwner(entry.name, identity: matching) else { continue }
                 found.append(folder.url.appendingPathComponent(entry.name))
             }
         }
         return outermost(found)
+    }
+
+    /// The listing with only the entries that name one of `needles`, and the
+    /// folders leading to them.
+    private static func pruned(_ entries: [UninstallerSupport.DirListing],
+                               needles: [String]) -> [UninstallerSupport.DirListing] {
+        entries.compactMap { entry in
+            let children = pruned(entry.children, needles: needles)
+            let named = contains(entry.name, needles) || entry.bundleIdentifier.map { contains($0, needles) } == true
+            guard named || !children.isEmpty else { return nil }
+            return UninstallerSupport.DirListing(name: entry.name, children: children,
+                                                 bundleIdentifier: entry.bundleIdentifier)
+        }
+    }
+
+    private static func contains(_ text: String, _ needles: [String]) -> Bool {
+        let lowered = text.lowercased()
+        return needles.contains { lowered.contains($0) }
     }
 
     /// The uninstaller keeps a match only when it can name the owner: one of

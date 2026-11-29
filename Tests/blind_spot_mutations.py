@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mutation_checks import ROOT, run  # noqa: E402
 
@@ -67,9 +68,9 @@ MUTATIONS = [
      "            let (a, b) = (lhs.totalSize ?? -1, rhs.totalSize ?? -1)",
      "            let (a, b) = (lhs.size ?? -1, rhs.size ?? -1)",
      "the size sort uses the bundle plus its data, not the bundle alone"),
-    ("the footprint counts folders the uninstaller leaves unticked", UNINSTALL + "AppFootprintSupport.swift",
-     "                guard hit.confidence == .exact, hasOwner(hit.path, identity: matching) else { continue }",
-     "                guard hit.confidence != .none, hasOwner(hit.path, identity: matching) else { continue }",
+    ("the footprint claims a group another app shares", UNINSTALL + "AppFootprintSupport.swift",
+     "        let groups = mayClaim ? groupIDs.subtracting(groupIDsElsewhere) : []",
+     "        let groups = mayClaim ? groupIDs : []",
      "the app list's data size is exactly what the uninstaller ticks by default"),
     # 7. Shared space
     ("a clone is counted as freeing its whole size", CLEANER + "FreedSpaceSupport.swift",

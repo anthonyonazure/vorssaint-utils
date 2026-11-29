@@ -175,7 +175,8 @@ struct LargeFilesView: View {
             Button(l10n.s.largeFilesMoveToTrash) { finder.trashSelected() }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
-                .disabled(finder.selectedSize == 0)
+                // Keyed on the ticks, not the estimate: a clone can free 0 bytes and still be removable.
+                .disabled(!finder.items.contains(where: \.include))
         }
         // In a narrow panel the buttons drop under the counts.
         return ViewThatFits(in: .horizontal) {

@@ -544,6 +544,8 @@ struct Strings {
     let duplicatesRiskVM: String
     let duplicatesFreesFormat: String
     let duplicatesSkipNote: String
+    let duplicatesSkippedNoCopy: String
+    let duplicatesSkippedChanged: String
     let startupName: String
     let startupIntro: String
     let startupYours: String
@@ -1772,6 +1774,8 @@ extension Strings {
         duplicatesRiskVM: "Arriscado remover, pois uma máquina virtual pode precisar dele",
         duplicatesFreesFormat: "Libera %@",
         duplicatesSkipNote: "Cópias arriscadas nunca são selecionadas automaticamente",
+        duplicatesSkippedNoCopy: "Não removido: a cópia que você manteve foi movida ou alterada",
+        duplicatesSkippedChanged: "Não removido: o arquivo foi alterado ou movido depois da busca",
         startupName: "Inicialização",
         startupIntro: "Ajudantes que iniciam com o seu Mac. Desative os que você não precisa; você pode reativá-los quando quiser.",
         startupYours: "Seus ajudantes de login",
@@ -2964,6 +2968,8 @@ extension Strings {
         duplicatesRiskVM: "Risky to remove, because a virtual machine may need it",
         duplicatesFreesFormat: "Frees %@",
         duplicatesSkipNote: "Risky copies are never selected automatically",
+        duplicatesSkippedNoCopy: "Not removed: the copy you kept was moved or changed",
+        duplicatesSkippedChanged: "Not removed: the file changed or moved after the scan",
         startupName: "Startup",
         startupIntro: "Helpers that start with your Mac. Switch off the ones you do not need; you can switch them back on any time.",
         startupYours: "Your login helpers",

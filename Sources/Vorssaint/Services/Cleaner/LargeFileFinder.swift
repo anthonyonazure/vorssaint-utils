@@ -15,7 +15,16 @@ final class LargeFileFinder: ObservableObject {
         case scanning
         case results
         case removing
-        case done(freed: Int64, failed: Int)
+        /// `skipped` holds every ticked file that was left in place, with the
+        /// reason, so the person can see exactly what was not removed.
+        case done(freed: FreedSpace.Estimate, skipped: [Skipped])
+    }
+
+    /// A ticked file the removal left where it was, and why.
+    struct Skipped: Identifiable, Equatable {
+        var id: UUID { item.id }
+        let item: Item
+        let reason: CleanerSafetySupport.SkipReason
     }
 
     struct Item: Identifiable, Equatable {
@@ -28,6 +37,10 @@ final class LargeFileFinder: ObservableObject {
         let modified: Date?
         var details = Details()
         var include = false
+        /// Open in an app or kept in iCloud when the list was made.
+        var caution = FileCaution()
+        /// Whether its blocks are shared with other files (APFS clones, hard links).
+        var sharing = FreedSpace.Sharing.unknown
 
         var name: String { url.lastPathComponent }
 
@@ -48,11 +61,17 @@ final class LargeFileFinder: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var items: [Item] = []
+    /// Folders the last scan could not open, usually for lack of Full Disk Access.
+    @Published private(set) var unreadableFolders = 0
     private var cancellation: CleanerSupport.ScanCancellation?
 
     private init() {}
 
-    var selectedSize: Int64 { items.filter(\.include).reduce(0) { $0 + $1.size } }
+    var selectedSize: Int64 { selectedEstimate.bytes }
+    /// The space the ticked files would really free, shared blocks counted once.
+    var selectedEstimate: FreedSpace.Estimate {
+        FreedSpace.estimate(items.filter(\.include).map { ($0.size, $0.sharing) })
+    }
 
     func setInclude(_ include: Bool, for id: UUID) {
         guard phase == .results, let index = items.firstIndex(where: { $0.id == id }) else { return }
@@ -60,14 +79,16 @@ final class LargeFileFinder: ObservableObject {
     }
 
     /// Ticks or clears everything. Files in cloud folders, code projects or
-    /// virtual machine folders are never ticked this way, as in the
-    /// duplicates tab; they can still be ticked one by one.
+    /// virtual machine folders, files open in an app and iCloud copies are
+    /// never ticked this way, as in the duplicates tab; they can still be
+    /// ticked one by one.
     func selectAll(_ include: Bool) {
         guard phase == .results else { return }
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         for index in items.indices {
-            let risky = DuplicateFileSupport.placement(of: items[index].url, home: home).risk != nil
-            items[index].include = include && !risky
+            let safe = CleanerSafetySupport.autoSelectable(items[index].url, home: home,
+                                                           caution: items[index].caution)
+            items[index].include = include && safe
         }
     }
 
@@ -84,15 +105,21 @@ final class LargeFileFinder: ObservableObject {
         let cancel = CleanerSupport.ScanCancellation()
         cancellation = cancel
         items = []
+        unreadableFolders = 0
         phase = .scanning
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let someApp = FeatureStrings.cleanerSafety(L10n.shared.language).inUseSomeApp
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = Self.walk(home: home, minimumSize: minimumSize,
-                                  olderThanDays: olderThanDays, cancel: cancel)
+            let report = CleanerSafetySupport.WalkReport(home: home)
+            let found = Self.withCautions(Self.walk(home: home, minimumSize: minimumSize,
+                                                    olderThanDays: olderThanDays, cancel: cancel,
+                                                    report: report),
+                                          home: home, someApp: someApp)
             DispatchQueue.main.async {
                 // A reset or a newer scan replaced this one: drop its result.
                 guard self.cancellation === cancel, !cancel.isCancelled else { return }
                 self.items = found
+                self.unreadableFolders = report.unreadableFolders
                 self.cancellation = nil
                 self.phase = .results
             }
@@ -105,23 +132,45 @@ final class LargeFileFinder: ObservableObject {
         guard !chosen.isEmpty else { return }
         phase = .removing
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let someApp = FeatureStrings.cleanerSafety(L10n.shared.language).inUseSomeApp
         DispatchQueue.global(qos: .userInitiated).async {
-            var freed: Int64 = 0
-            var failed = 0
-            for item in chosen {
-                guard LargeFileSupport.mayRemoveResolved(item.url, home: home),
-                      Self.isPlainFile(item.url), Self.matchesScan(item) else { failed += 1; continue }
-                do {
-                    try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-                    freed += item.size
-                } catch {
-                    failed += 1
+            let outcomes = CleanerSafetySupport.removeChosen(
+                chosen,
+                isProtected: { CleanerSafetySupport.isProtectedFile($0.url, home: home) },
+                mayRemove: { LargeFileSupport.mayRemoveResolved($0.url, home: home)
+                    && Self.isPlainFile($0.url) && Self.matchesScan($0) },
+                holder: { FileUseSupport.holder(of: $0.url, fallback: someApp) },
+                trash: { try FileManager.default.trashItem(at: $0.url, resultingItemURL: nil) })
+            var trashed: [Item] = []
+            var skipped: [Skipped] = []
+            for (item, outcome) in zip(chosen, outcomes) {
+                switch outcome {
+                case .trashed: trashed.append(item)
+                case let .skipped(reason): skipped.append(Skipped(item: item, reason: reason))
                 }
             }
+            let freed = FreedSpace.estimate(trashed.map { ($0.size, $0.sharing) })
             DispatchQueue.main.async {
                 self.items = []
-                self.phase = .done(freed: freed, failed: failed)
+                self.phase = .done(freed: freed, skipped: skipped)
             }
+        }
+    }
+
+    /// Marks what needs extra care once the list is known: files a program
+    /// has open (one look at every open file answers for the whole list),
+    /// iCloud copies, and files whose blocks are shared with others.
+    private static func withCautions(_ found: [Item], home: URL, someApp: String) -> [Item] {
+        guard !found.isEmpty else { return found }
+        let holders = FileUseSupport.usage(of: found.map(\.url), fallback: someApp)
+        let synced = CleanerSafetySupport.iCloudSyncedFolders(home: home)
+        return found.map { item in
+            var marked = item
+            marked.caution = FileCaution(
+                inUseBy: holders[item.url],
+                inCloud: CleanerSafetySupport.isICloudCopy(item.url, home: home, syncedFolders: synced))
+            marked.sharing = FreedSpace.sharing(of: item.url)
+            return marked
         }
     }
 
@@ -145,14 +194,13 @@ final class LargeFileFinder: ObservableObject {
     }
 
     private static func walk(home: URL, minimumSize: Int64, olderThanDays: Int,
-                             cancel: CleanerSupport.ScanCancellation) -> [Item] {
+                             cancel: CleanerSupport.ScanCancellation,
+                             report: CleanerSafetySupport.WalkReport) -> [Item] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
                                       .totalFileAllocatedSizeKey, .fileAllocatedSizeKey,
                                       .contentAccessDateKey, .contentModificationDateKey,
                                       .fileResourceIdentifierKey, .volumeIdentifierKey]
-        guard let walker = FileManager.default.enumerator(
-            at: home, includingPropertiesForKeys: keys,
-            options: [.skipsPackageDescendants, .skipsHiddenFiles], errorHandler: { _, _ in true }) else { return [] }
+        guard let walker = report.enumerator(keys: keys) else { return [] }
         var found: [Item] = []
         // Hard links to one file are listed once, so sizes are not counted twice.
         var seen = Set<DuplicateFileSupport.FileIdentity>()
@@ -165,6 +213,7 @@ final class LargeFileFinder: ObservableObject {
                 continue
             }
             guard values.isRegularFile == true else { continue }
+            report.noteFile(url)
             let size = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
             guard size >= minimumSize else { continue }
             if let identity = DuplicateFileSupport.identity(of: values), !seen.insert(identity).inserted {
@@ -176,6 +225,8 @@ final class LargeFileFinder: ObservableObject {
         // The age filter and the date shown must come from the same place, so
         // the filter runs here on the dates Spotlight reports (falling back to
         // the access time). Only the largest candidates are looked up.
+        // A Lightroom catalog can sit beside files the walk met before it.
+        found.removeAll { report.excludes($0.url) }
         let now = Date()
         let candidates = found.sorted { $0.size > $1.size }.prefix(candidateCap).compactMap { item -> Item? in
             if cancel.isCancelled { return nil }

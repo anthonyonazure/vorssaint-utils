@@ -19,7 +19,7 @@ struct LargeFilesView: View {
             case .scanning: busy(l10n.s.uninstallerScanning, cancellable: true)
             case .results: results
             case .removing: busy(l10n.s.uninstallerRemoving, cancellable: false)
-            case let .done(freed, failed): done(freed: freed, failed: failed)
+            case let .done(freed, skipped): done(freed: freed, skipped: skipped)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -55,6 +55,7 @@ struct LargeFilesView: View {
                 finder.scan(minimumSize: minimumSize, olderThanDays: olderThanDays)
             }
             .buttonStyle(.borderedProminent)
+            CleanerCoverageNote()
         }
         .padding(24)
         .frame(maxWidth: 520, alignment: .leading)
@@ -83,6 +84,8 @@ struct LargeFilesView: View {
                 }
                 .padding(40)
             } else {
+                CleanerCoverageNote(unreadableFolders: finder.unreadableFolders, compact: true)
+                    .padding(.horizontal, 12).padding(.top, 8)
                 List(finder.items) { item in row(item) }
                     .listStyle(.inset)
                 Divider()
@@ -113,6 +116,8 @@ struct LargeFilesView: View {
                         .foregroundStyle(.red)
                         .lineLimit(1)
                 }
+                FileCautionLabels(caution: item.caution, sharing: item.sharing,
+                                  hasPlacementRisk: placementRisk(item) != nil)
                 Text(summaryLine(item))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
@@ -135,19 +140,23 @@ struct LargeFilesView: View {
                 .font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
         }
         .padding(.vertical, 2)
-        .listRowBackground(placementRisk(item) == nil ? Color.clear : Color.red.opacity(0.08))
+        .listRowBackground(placementRisk(item) == nil && !CleanerSafetyText.needsTint(item.caution)
+                           ? Color.clear : Color.red.opacity(0.08))
         .help(detailsHelp(item))
     }
 
     private var footer: some View {
         // Risky files are never ticked by Select all, so they do not count here.
-        let selectable = finder.items.filter { placementRisk($0) == nil }
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let selectable = finder.items.filter {
+            CleanerSafetySupport.autoSelectable($0.url, home: home, caution: $0.caution)
+        }
         let allSelected = !selectable.isEmpty && selectable.allSatisfy(\.include)
         let info = VStack(alignment: .leading, spacing: 1) {
             Text(String(format: l10n.s.uninstallerSelectedFormat,
                         finder.items.filter(\.include).count, finder.items.count))
                 .font(.system(size: 12, weight: .medium))
-            Text(Self.byteString(finder.selectedSize))
+            Text(CleanerSafetyText.amount(finder.selectedEstimate, strings: safetyStrings))
                 .font(.caption).foregroundStyle(.secondary)
         }
         let buttons = HStack {
@@ -168,18 +177,62 @@ struct LargeFilesView: View {
         .padding(12)
     }
 
-    private func done(freed: Int64, failed: Int) -> some View {
+    private var safetyStrings: CleanerSafetyStrings { FeatureStrings.cleanerSafety(l10n.language) }
+
+    private func done(freed: FreedSpace.Estimate, skipped: [LargeFileFinder.Skipped]) -> some View {
         VStack(spacing: 10) {
-            Image(systemName: failed == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: skipped.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 34))
-                .foregroundStyle(failed == 0 ? .green : .orange)
+                .foregroundStyle(skipped.isEmpty ? .green : .orange)
             Text(l10n.s.uninstallerDoneTitle).font(.title3.bold())
-            Text(String(format: l10n.s.uninstallerFreedFormat, Self.byteString(freed)))
+            Text(CleanerSafetyText.removed(freed, exactFormat: l10n.s.uninstallerFreedFormat, strings: safetyStrings))
                 .foregroundStyle(.secondary)
+            if !skipped.isEmpty {
+                // Every file that stayed is listed with its reason, so nothing
+                // left behind goes unnoticed.
+                Text(l10n.s.uninstallerSomeFailed)
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                List(skipped) { skippedRow($0) }
+                    .listStyle(.inset)
+                    .frame(maxWidth: 560, minHeight: 80, maxHeight: 260)
+            }
             Button(l10n.s.uninstallerAnother) { finder.reset() }
                 .buttonStyle(.borderedProminent)
         }
-        .padding(40)
+        .padding(skipped.isEmpty ? 40 : 20)
+    }
+
+    private func skippedRow(_ skipped: LargeFileFinder.Skipped) -> some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: skipped.item.url.path))
+                .resizable().frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(skipped.item.name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+                Text(prettyFolder(skipped.item.url))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1).truncationMode(.head)
+                if let reason = CleanerSafetyText.reason(skipped.reason, strings: safetyStrings,
+                                                         changed: l10n.s.duplicatesSkippedChanged) {
+                    Text(reason)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer()
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([skipped.item.url])
+            } label: {
+                Image(systemName: "folder")
+            }
+            .buttonStyle(.plain)
+            .help(l10n.s.cleanerRevealInFinder)
+            .accessibilityLabel(l10n.s.cleanerRevealInFinder)
+        }
+        .padding(.vertical, 2)
     }
 
     private func ageLabel(_ days: Int) -> String {

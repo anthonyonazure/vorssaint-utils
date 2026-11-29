@@ -41,6 +41,7 @@ struct DuplicatesView: View {
             }
             Button(l10n.s.duplicatesScan) { finder.scan(minimumSize: minimumSize) }
                 .buttonStyle(.borderedProminent)
+            CleanerCoverageNote()
         }
         .padding(24)
         .frame(maxWidth: 520, alignment: .leading)
@@ -69,6 +70,8 @@ struct DuplicatesView: View {
                 }
                 .padding(40)
             } else {
+                CleanerCoverageNote(unreadableFolders: finder.unreadableFolders, compact: true)
+                    .padding(.horizontal, 12).padding(.top, 8)
                 List {
                     ForEach(finder.groups) { group in
                         Section {
@@ -79,8 +82,9 @@ struct DuplicatesView: View {
                                 Text("\(Self.byteString(group.size))  ·  "
                                      + String(format: l10n.s.duplicatesCopiesFormat, group.items.count)
                                      + "  ·  "
-                                     + String(format: l10n.s.duplicatesFreesFormat,
-                                              Self.byteString(group.size * Int64(group.items.count - 1))))
+                                     + CleanerSafetyText.frees(group.extraCopiesEstimate(home: Self.home),
+                                                               exactFormat: l10n.s.duplicatesFreesFormat,
+                                                               strings: safetyStrings))
                                     .lineLimit(1).truncationMode(.tail)
                                 Spacer()
                                 Button(l10n.s.duplicatesSelectOthers) {
@@ -127,6 +131,8 @@ struct DuplicatesView: View {
                         .foregroundStyle(.green)
                         .lineLimit(1)
                 }
+                FileCautionLabels(caution: item.caution, sharing: item.sharing,
+                                  hasPlacementRisk: place.risk != nil)
             }
             Spacer()
             Button {
@@ -147,7 +153,8 @@ struct DuplicatesView: View {
             .accessibilityLabel(l10n.s.cleanerRevealInFinder)
         }
         .padding(.vertical, 2)
-        .listRowBackground(place.risk == nil ? Color.clear : Color.red.opacity(0.08))
+        .listRowBackground(place.risk == nil && !CleanerSafetyText.needsTint(item.caution)
+                           ? Color.clear : Color.red.opacity(0.08))
         .help(detailsHelp(item, place: place))
         .contextMenu {
             Button(l10n.s.duplicatesKeepThis) { finder.keepOnly(item.id) }
@@ -157,7 +164,7 @@ struct DuplicatesView: View {
     private static var home: URL { URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true) }
 
     private func bestID(in group: DuplicateFileFinder.Group) -> UUID? {
-        let copies = group.items.map { DuplicateFileSupport.Copy(url: $0.url, modified: $0.modified) }
+        let copies = group.items.map(\.copy)
         guard copies.count > 1 else { return nil }
         return group.items[DuplicateFileSupport.bestIndex(of: copies, home: Self.home)].id
     }
@@ -192,7 +199,8 @@ struct DuplicatesView: View {
             Text(String(format: l10n.s.uninstallerSelectedFormat,
                         finder.selectedCount, finder.groups.reduce(0) { $0 + $1.items.count }))
                 .font(.system(size: 12, weight: .medium))
-            Text(Self.byteString(finder.selectedSize) + "  ·  " + l10n.s.duplicatesKeepNote)
+            Text(CleanerSafetyText.amount(finder.selectedEstimate, strings: safetyStrings)
+                 + "  ·  " + l10n.s.duplicatesKeepNote)
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -224,13 +232,16 @@ struct DuplicatesView: View {
         .padding(12)
     }
 
-    private func done(freed: Int64, skipped: [DuplicateFileFinder.Skipped]) -> some View {
+    private var safetyStrings: CleanerSafetyStrings { FeatureStrings.cleanerSafety(l10n.language) }
+
+    private func done(freed: FreedSpace.Estimate, skipped: [DuplicateFileFinder.Skipped]) -> some View {
         VStack(spacing: 10) {
             Image(systemName: skipped.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 34))
                 .foregroundStyle(skipped.isEmpty ? .green : .orange)
             Text(l10n.s.uninstallerDoneTitle).font(.title3.bold())
-            Text(String(format: l10n.s.uninstallerFreedFormat, Self.byteString(freed)))
+            Text(CleanerSafetyText.removed(freed, exactFormat: l10n.s.uninstallerFreedFormat,
+                                           strings: safetyStrings))
                 .foregroundStyle(.secondary)
             if !skipped.isEmpty {
                 // Every copy that stayed is listed, so nothing left behind
@@ -285,6 +296,8 @@ struct DuplicatesView: View {
         switch reason {
         case .noCopyLeft: return l10n.s.duplicatesSkippedNoCopy
         case .changed: return l10n.s.duplicatesSkippedChanged
+        case .protected: return safetyStrings.skippedProtected
+        case let .inUse(app): return String(format: safetyStrings.skippedInUseFormat, app)
         case .trashFailed: return nil
         }
     }

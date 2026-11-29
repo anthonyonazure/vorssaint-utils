@@ -43,6 +43,7 @@ enum LargeFileSupport {
     static func isProtectedFolder(_ folder: URL,
                                   exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
         protectedFolderMarkers.contains { exists(folder.appendingPathComponent($0).path) }
+            || CleanerSafetySupport.isProtectedStore(folder, exists: exists)
     }
 
     /// Whether any folder between home and the file is a repository or a
@@ -95,6 +96,7 @@ enum LargeFileSupport {
             .appendingPathComponent(url.lastPathComponent)
         let realHome = home.resolvingSymlinksInPath()
         return mayRemove(real, home: realHome) && !isInsideProtectedFolder(real, home: realHome)
+            && !CleanerSafetySupport.isInsideCatalog(real, home: realHome)
     }
 
     /// A file's details as they are on disk now. A URL handed out by the

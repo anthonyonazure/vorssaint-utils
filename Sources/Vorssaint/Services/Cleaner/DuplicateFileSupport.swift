@@ -142,6 +142,16 @@ enum DuplicateFileSupport {
     struct Copy: Equatable {
         let url: URL
         let modified: Date?
+        /// Open in an app or kept in iCloud: never ticked for the person.
+        var caution = FileCaution()
+    }
+
+    /// `keepScore`, plus the same preference a risky place gets for a copy
+    /// that is open in an app or kept in iCloud: that copy is the one to keep.
+    static func keepScore(_ copy: Copy, home: URL) -> Int {
+        let base = keepScore(url: copy.url, home: home)
+        let cautious = copy.caution.blocksAutoSelect && placement(of: copy.url, home: home).risk == nil
+        return cautious ? base + 25 : base
     }
 
     /// The copy most likely to be the one you need: the best score, then the
@@ -149,8 +159,8 @@ enum DuplicateFileSupport {
     static func bestIndex(of copies: [Copy], home: URL) -> Int {
         var best = 0
         for index in copies.indices.dropFirst() {
-            let candidate = keepScore(url: copies[index].url, home: home)
-            let current = keepScore(url: copies[best].url, home: home)
+            let candidate = keepScore(copies[index], home: home)
+            let current = keepScore(copies[best], home: home)
             if candidate > current { best = index; continue }
             guard candidate == current else { continue }
             switch (copies[best].modified, copies[index].modified) {
@@ -187,11 +197,14 @@ enum DuplicateFileSupport {
         case keep(Int)
     }
 
-    /// Which copies of one set to tick. Copies with a risk are never ticked
-    /// for the person, and the result never covers every copy.
+    /// Which copies of one set to tick. Copies with a risk, open in an app or
+    /// kept in iCloud are never ticked for the person, and the result never
+    /// covers every copy.
     static func indicesToTick(_ mode: SelectMode, copies: [Copy], home: URL) -> Set<Int> {
         guard copies.count > 1 else { return [] }
-        let isSafe = { (index: Int) in placement(of: copies[index].url, home: home).risk == nil }
+        let isSafe = { (index: Int) in
+            CleanerSafetySupport.autoSelectable(copies[index].url, home: home, caution: copies[index].caution)
+        }
         var ticked: Set<Int>
         switch mode {
         case .keepBest, .keepNewest, .keepOldest, .keep:
@@ -228,6 +241,10 @@ enum DuplicateFileSupport {
         case noCopyLeft
         /// The Trash refused it.
         case trashFailed
+        /// It belongs to a code repository, a database or a photo catalog.
+        case protected
+        /// A program had it open at the last check.
+        case inUse(String)
     }
 
     enum RemovalOutcome: Equatable {
@@ -242,19 +259,25 @@ enum DuplicateFileSupport {
     /// and an unticked copy that is a different file is verified last, right
     /// before the Trash. Nothing removed earlier counts as proof for a later
     /// copy, so a kept copy moved or replaced partway through stops the rest.
+    /// Whether a program holds the copy open is asked last of all, right
+    /// before the Trash.
     static func removeTicked<Copy, FileID: Equatable>(
         _ ticked: [Copy], keeping kept: [Copy],
+        isProtected: (Copy) -> Bool = { _ in false },
         mayRemove: (Copy) -> Bool,
         verify: (Copy) -> FileID?,
+        holder: (Copy) -> String? = { _ in nil },
         trash: (Copy) throws -> Void
     ) -> [RemovalOutcome] {
         ticked.map { copy in
+            if isProtected(copy) { return .skipped(.protected) }
             guard mayRemove(copy), let removing = verify(copy) else { return .skipped(.changed) }
             let survivor = kept.contains { other in
                 guard let file = verify(other) else { return false }
                 return file != removing
             }
             guard survivor else { return .skipped(.noCopyLeft) }
+            if let app = holder(copy) { return .skipped(.inUse(app)) }
             do {
                 try trash(copy)
                 return .trashed

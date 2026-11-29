@@ -604,6 +604,10 @@ if (( TEST )); then
         Sources/Vorssaint/Services/Cleaner/LargeFileSupport.swift
         Sources/Vorssaint/Services/Cleaner/DuplicateFileSupport.swift
         Sources/Vorssaint/Services/Cleaner/StartupItemSupport.swift
+        Sources/Vorssaint/Services/Cleaner/CleanerSafetySupport.swift
+        Sources/Vorssaint/Services/Cleaner/FileUseSupport.swift
+        Sources/Vorssaint/Services/Cleaner/FreedSpaceSupport.swift
+        Sources/Vorssaint/Core/CleanerSafetyStrings.swift
         Sources/Vorssaint/Services/Cleaner/CleanerPolicy.swift
         Sources/Vorssaint/Services/Cleaner/CleanerSchedule.swift
         Sources/Vorssaint/Services/Uninstall/UninstallerSupport.swift

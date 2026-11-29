@@ -178,7 +178,7 @@ struct AppPickerView: View {
         guard !isLoading else { return }
         if !apps.isEmpty {
             // Coming back to a list whose measuring was stopped: finish it.
-            let unmeasured = apps.filter { $0.size == nil }
+            let unmeasured = apps.filter { $0.size == nil || $0.dataSize == nil }
             if showsUsage, !unmeasured.isEmpty { measureUsage(of: unmeasured) }
             return
         }
@@ -206,37 +206,44 @@ struct AppPickerView: View {
         let includeContainers = Permissions.shared.fullDiskAccess
         DispatchQueue.global(qos: .utility).async {
             let login = AppFootprintScanner.appsStartingAtLogin()
-            let footprint = AppFootprintScanner(apps: everyApp, includeContainers: includeContainers,
-                                                cancel: cancellation)
-            var batch: [String: InstalledApps.InstalledApp] = [:]
+            var bundles: [String: (size: Int64, lastUsed: Date?, activity: AppActivity?)] = [:]
+            var data: [String: (size: Int64, partial: Bool)] = [:]
             func publish() {
-                let chunk = batch
-                batch = [:]
+                let (bundleChunk, dataChunk) = (bundles, data)
+                bundles = [:]
+                data = [:]
                 DispatchQueue.main.async {
                     for index in apps.indices {
-                        guard let measured = chunk[apps[index].id] else { continue }
-                        apps[index].size = measured.size
-                        apps[index].lastUsed = measured.lastUsed
-                        apps[index].dataSize = measured.dataSize
-                        apps[index].dataSizeIsPartial = measured.dataSizeIsPartial
-                        apps[index].activity = measured.activity
+                        if let measured = bundleChunk[apps[index].id] {
+                            apps[index].size = measured.size
+                            apps[index].lastUsed = measured.lastUsed
+                            apps[index].activity = measured.activity
+                        }
+                        if let measured = dataChunk[apps[index].id] {
+                            apps[index].dataSize = measured.size
+                            apps[index].dataSizeIsPartial = measured.partial
+                        }
                     }
                 }
             }
+            // First every bundle, so the list fills in quickly; then the data
+            // each app keeps elsewhere, which takes longer. Closing the picker
+            // stops either walk inside the item being measured, and the
+            // half-counted size is dropped, not shown.
             for app in loaded {
-                // Closing the picker stops the walk inside the bundle or data
-                // being measured, and the half-counted size is dropped, not shown.
-                guard let usage = InstalledApps.usage(of: app.url, cancel: cancellation),
-                      let data = footprint.dataSize(of: app, cancel: cancellation) else { return }
-                var measured = app
-                measured.size = usage.size
-                measured.lastUsed = usage.lastUsed
-                measured.dataSize = data
-                measured.dataSizeIsPartial = footprint.isPartial
-                measured.activity = AppUsageOrder.activity(of: app.url, bundleID: app.bundleID,
-                                                           running: running, login: login)
-                batch[app.id] = measured
-                if batch.count >= 8 { publish() }
+                guard let usage = InstalledApps.usage(of: app.url, cancel: cancellation) else { return }
+                bundles[app.id] = (usage.size, usage.lastUsed,
+                                   AppUsageOrder.activity(of: app.url, bundleID: app.bundleID,
+                                                          running: running, login: login))
+                if bundles.count >= 8 { publish() }
+            }
+            publish()
+            let footprint = AppFootprintScanner(apps: everyApp, includeContainers: includeContainers,
+                                                cancel: cancellation)
+            for app in loaded {
+                guard let size = footprint.dataSize(of: app, cancel: cancellation) else { return }
+                data[app.id] = (size, footprint.isPartial)
+                if data.count >= 8 { publish() }
             }
             publish()
         }

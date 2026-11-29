@@ -4,7 +4,8 @@
 import Foundation
 
 /// Lists the launch agents that start with your Mac and switches the ones in
-/// your own Library on or off. Agents shared with all users are listed only.
+/// your own Library on or off. Agents shared with all users, system-wide
+/// launch daemons and the login items macOS keeps for apps are listed only.
 final class StartupItemsManager: ObservableObject {
     static let shared = StartupItemsManager()
 
@@ -20,6 +21,9 @@ final class StartupItemsManager: ObservableObject {
         var programMissing = false
         /// When the agent file was created, a good guide to when it was installed.
         var added: Date?
+        /// A system-wide launch daemon from /Library/LaunchDaemons. Changing
+        /// one needs an administrator, so it is never switched here.
+        var isDaemon = false
 
         var displayName: String { StartupItemSupport.displayName(program: program, label: label) }
         var status: StartupItemSupport.Status {
@@ -36,6 +40,10 @@ final class StartupItemsManager: ObservableObject {
     @Published private(set) var items: [Item] = []
     @Published private(set) var isLoading = false
     @Published private(set) var lastFailure: String?
+    /// Login items and background items as System Settings lists them.
+    @Published private(set) var backgroundItems: [BackgroundItemsSupport.Entry] = []
+    /// The store holding them could not be read; the tab then points to Settings.
+    @Published private(set) var backgroundItemsUnreadable = false
 
     private init() {}
 
@@ -44,8 +52,11 @@ final class StartupItemsManager: ObservableObject {
         isLoading = true
         DispatchQueue.global(qos: .userInitiated).async {
             let found = Self.load()
+            let background = try? BackgroundItemsSupport.entries(from: BackgroundItemsSupport.loadRecords())
             DispatchQueue.main.async {
                 self.items = found
+                self.backgroundItems = background ?? []
+                self.backgroundItemsUnreadable = background == nil
                 self.isLoading = false
                 self.lastFailure = nil
             }
@@ -98,11 +109,16 @@ final class StartupItemsManager: ObservableObject {
         let uid = getuid()
         let overrides = StartupItemSupport.overrides(
             fromPrintDisabled: launchctl(["print-disabled", "gui/\(uid)"]).output)
+        let systemOverrides = StartupItemSupport.overrides(
+            fromPrintDisabled: launchctl(["print-disabled", "system"]).output)
         let home = NSHomeDirectory()
         let folders: [(String, Bool)] = [("\(home)/Library/LaunchAgents", true),
-                                         ("/Library/LaunchAgents", false)]
+                                         ("/Library/LaunchAgents", false),
+                                         ("/Library/LaunchDaemons", false)]
         var result: [Item] = []
         for (folder, isUser) in folders {
+            let isDaemon = folder == "/Library/LaunchDaemons"
+            let disabled = isDaemon ? systemOverrides : overrides
             let urls = (try? FileManager.default.contentsOfDirectory(
                 at: URL(fileURLWithPath: folder, isDirectory: true),
                 includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
@@ -114,8 +130,8 @@ final class StartupItemsManager: ObservableObject {
                 let added = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
                 result.append(Item(label: entry.label, program: entry.program, runAtLoad: entry.runAtLoad,
                                    plistURL: url, isUserAgent: isUser,
-                                   isEnabled: !(overrides[entry.label] ?? entry.plistDisabled),
-                                   programMissing: missing, added: added))
+                                   isEnabled: !(disabled[entry.label] ?? entry.plistDisabled),
+                                   programMissing: missing, added: added, isDaemon: isDaemon))
             }
         }
         return result.sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }

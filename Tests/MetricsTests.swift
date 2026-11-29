@@ -52,6 +52,9 @@ struct MetricsTests {
                 DuplicateFileSupportTests.run(suite)
                 StartupItemSupportTests.run(suite)
                 AppUsageMeasurementTests.run(suite)
+                CleanerSafetyTests.run(suite)
+                BackgroundItemsTests.run(suite)
+                AppFootprintTests.run(suite)
             }),
             ("window-layout", { WindowLayoutFeatureTests.run(suite) }),
             ("media", { MediaFeatureTests.run(suite) }),

@@ -17,7 +17,7 @@ final class DuplicateFileFinder: ObservableObject {
         case removing
         /// `skipped` holds every ticked copy that was left in place, with the
         /// reason, so the person can see exactly what was not removed.
-        case done(freed: Int64, skipped: [Skipped])
+        case done(freed: FreedSpace.Estimate, skipped: [Skipped])
     }
 
     struct Item: Identifiable, Equatable {
@@ -25,8 +25,16 @@ final class DuplicateFileFinder: ObservableObject {
         let url: URL
         let modified: Date?
         var include = false
+        /// Open in an app or kept in iCloud when the list was made.
+        var caution = FileCaution()
+        /// Whether its blocks are shared with other files (APFS clones, hard links).
+        var sharing = FreedSpace.Sharing.unknown
 
         var name: String { url.lastPathComponent }
+
+        var copy: DuplicateFileSupport.Copy {
+            DuplicateFileSupport.Copy(url: url, modified: modified, caution: caution)
+        }
 
         static func == (lhs: Item, rhs: Item) -> Bool {
             lhs.id == rhs.id && lhs.include == rhs.include
@@ -47,18 +55,31 @@ final class DuplicateFileFinder: ObservableObject {
         /// to still hold that content right before the others are removed.
         let digest: String
         var items: [Item]
+
+        /// What removing every copy but the one best kept would free.
+        func extraCopiesEstimate(home: URL) -> FreedSpace.Estimate {
+            guard items.count > 1 else { return .zero }
+            let keep = DuplicateFileSupport.bestIndex(of: items.map(\.copy), home: home)
+            return FreedSpace.estimate(items.indices.filter { $0 != keep }.map { (size, items[$0].sharing) })
+        }
     }
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var groups: [Group] = []
+    /// Folders the last scan could not open, usually for lack of Full Disk Access.
+    @Published private(set) var unreadableFolders = 0
     private var cancellation: CleanerSupport.ScanCancellation?
     private var lastMinimumSize: Int64?
 
     private init() {}
 
     var selectedCount: Int { groups.reduce(0) { $0 + $1.items.filter(\.include).count } }
-    var selectedSize: Int64 {
-        groups.reduce(0) { $0 + Int64($1.items.filter(\.include).count) * $1.size }
+    var selectedSize: Int64 { selectedEstimate.bytes }
+    /// The space the ticked copies would really free, shared blocks counted once.
+    var selectedEstimate: FreedSpace.Estimate {
+        FreedSpace.estimate(groups.flatMap { group in
+            group.items.filter(\.include).map { (group.size, $0.sharing) }
+        })
     }
 
     /// Ticks or clears one copy. Ticking is refused when it would leave the
@@ -85,7 +106,7 @@ final class DuplicateFileFinder: ObservableObject {
     func smartSelect(_ mode: DuplicateFileSupport.SelectMode, in groupID: UUID? = nil) {
         guard phase == .results else { return }
         for g in groups.indices where groupID == nil || groups[g].id == groupID {
-            let copies = groups[g].items.map { DuplicateFileSupport.Copy(url: $0.url, modified: $0.modified) }
+            let copies = groups[g].items.map(\.copy)
             let ticked = DuplicateFileSupport.indicesToTick(mode, copies: copies, home: Self.home)
             for i in groups[g].items.indices { groups[g].items[i].include = ticked.contains(i) }
         }
@@ -126,13 +147,18 @@ final class DuplicateFileFinder: ObservableObject {
         let cancel = CleanerSupport.ScanCancellation()
         cancellation = cancel
         groups = []
+        unreadableFolders = 0
         phase = .scanning
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let someApp = FeatureStrings.cleanerSafety(L10n.shared.language).inUseSomeApp
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = Self.findGroups(home: home, minimumSize: minimumSize, cancel: cancel)
+            let report = CleanerSafetySupport.WalkReport(home: home)
+            let found = Self.findGroups(home: home, minimumSize: minimumSize, cancel: cancel,
+                                        report: report, someApp: someApp)
             DispatchQueue.main.async {
                 guard self.cancellation === cancel, !cancel.isCancelled else { return }
                 self.groups = found
+                self.unreadableFolders = report.unreadableFolders
                 self.cancellation = nil
                 self.phase = .results
             }
@@ -144,8 +170,9 @@ final class DuplicateFileFinder: ObservableObject {
         let snapshot = groups
         phase = .removing
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let someApp = FeatureStrings.cleanerSafety(L10n.shared.language).inUseSomeApp
         DispatchQueue.global(qos: .userInitiated).async {
-            var freed: Int64 = 0
+            var trashed: [(size: Int64, sharing: FreedSpace.Sharing)] = []
             var skipped: [Skipped] = []
             for group in snapshot {
                 let chosen = group.items.filter(\.include)
@@ -156,16 +183,19 @@ final class DuplicateFileFinder: ObservableObject {
                 // the kept one to be moved or replaced in the meantime.
                 let outcomes = DuplicateFileSupport.removeTicked(
                     chosen, keeping: group.items.filter { !$0.include },
+                    isProtected: { CleanerSafetySupport.isProtectedFile($0.url, home: home) },
                     mayRemove: { LargeFileSupport.mayRemoveResolved($0.url, home: home) },
                     verify: { Self.verifiedFile($0, in: group) },
+                    holder: { FileUseSupport.holder(of: $0.url, fallback: someApp) },
                     trash: { try FileManager.default.trashItem(at: $0.url, resultingItemURL: nil) })
                 for (item, outcome) in zip(chosen, outcomes) {
                     switch outcome {
-                    case .trashed: freed += group.size
+                    case .trashed: trashed.append((group.size, item.sharing))
                     case let .skipped(reason): skipped.append(Skipped(item: item, reason: reason))
                     }
                 }
             }
+            let freed = FreedSpace.estimate(trashed)
             DispatchQueue.main.async {
                 self.groups = []
                 self.phase = .done(freed: freed, skipped: skipped)
@@ -219,13 +249,12 @@ final class DuplicateFileFinder: ObservableObject {
     }
 
     private static func findGroups(home: URL, minimumSize: Int64,
-                                   cancel: CleanerSupport.ScanCancellation) -> [Group] {
+                                   cancel: CleanerSupport.ScanCancellation,
+                                   report: CleanerSafetySupport.WalkReport, someApp: String) -> [Group] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
                                       .fileSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey,
                                       .volumeIdentifierKey]
-        guard let walker = FileManager.default.enumerator(
-            at: home, includingPropertiesForKeys: keys,
-            options: [.skipsPackageDescendants, .skipsHiddenFiles], errorHandler: { _, _ in true }) else { return [] }
+        guard let walker = report.enumerator(keys: keys) else { return [] }
 
         // Step 1: bucket by exact size. Hard links to the same data are one
         // file, not a duplicate, so each file identity is counted once.
@@ -239,8 +268,9 @@ final class DuplicateFileFinder: ObservableObject {
                 if LargeFileSupport.shouldSkipDirectory(url, home: home) { walker.skipDescendants() }
                 continue
             }
-            guard values.isRegularFile == true, let size = values.fileSize.map(Int64.init),
-                  size >= minimumSize else { continue }
+            guard values.isRegularFile == true else { continue }
+            report.noteFile(url)
+            guard let size = values.fileSize.map(Int64.init), size >= minimumSize else { continue }
             // A cloud placeholder reports its full size but holds no data here;
             // reading it would download it, so it is never hashed.
             if isDataless(url) { continue }
@@ -249,6 +279,9 @@ final class DuplicateFileFinder: ObservableObject {
             }
             bySize[size, default: []].append(Candidate(url: url, size: size, modified: values.contentModificationDate))
         }
+
+        // A Lightroom catalog can sit beside files the walk met before it.
+        for size in Array(bySize.keys) { bySize[size]?.removeAll { report.excludes($0.url) } }
 
         // Step 2: within a size bucket, compare the first 64 KB, then the
         // whole file only for copies that still match.
@@ -276,7 +309,32 @@ final class DuplicateFileFinder: ObservableObject {
                 }
             }
         }
-        return DuplicateFileSupport.ranked(groups, size: { $0.size }, copies: { $0.items.count })
+        if cancel.isCancelled { return [] }
+        let marked = withCautions(groups, home: home, someApp: someApp)
+        // Ranked by the space removing the extra copies would really free,
+        // so sets of clones that share their space do not crowd the top.
+        return DuplicateFileSupport.ranked(marked, reclaimable: { $0.extraCopiesEstimate(home: home).bytes })
+    }
+
+    /// Marks what needs extra care once the sets are known: copies a program
+    /// has open (one look at every open file answers for all of them), iCloud
+    /// copies, and copies whose blocks are shared with others.
+    private static func withCautions(_ groups: [Group], home: URL, someApp: String) -> [Group] {
+        let urls = groups.flatMap { $0.items.map(\.url) }
+        guard !urls.isEmpty else { return groups }
+        let holders = FileUseSupport.usage(of: urls, fallback: someApp)
+        let synced = CleanerSafetySupport.iCloudSyncedFolders(home: home)
+        return groups.map { group in
+            var marked = group
+            for index in marked.items.indices {
+                let url = marked.items[index].url
+                marked.items[index].caution = FileCaution(
+                    inUseBy: holders[url],
+                    inCloud: CleanerSafetySupport.isICloudCopy(url, home: home, syncedFolders: synced))
+                marked.items[index].sharing = FreedSpace.sharing(of: url)
+            }
+            return marked
+        }
     }
 
     /// Whether a file's data is not stored on this Mac (an iCloud or other

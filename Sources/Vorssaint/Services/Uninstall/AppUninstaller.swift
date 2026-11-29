@@ -819,7 +819,7 @@ final class AppUninstaller: ObservableObject {
                                    include: hit.confidence == .exact))
     }
 
-    private static func dirListings(at url: URL,
+    static func dirListings(at url: URL,
                                     remainingDepth: Int,
                                     fm: FileManager) -> [UninstallerSupport.DirListing] {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
@@ -843,7 +843,7 @@ final class AppUninstaller: ObservableObject {
         }
     }
 
-    private static func containerMetadataIdentifier(at url: URL) -> String? {
+    static func containerMetadataIdentifier(at url: URL) -> String? {
         let metadata = url.appendingPathComponent(".com.apple.containermanagerd.metadata.plist")
         guard let dict = NSDictionary(contentsOf: metadata) as? [String: Any] else { return nil }
         return dict["MCMMetadataIdentifier"] as? String
@@ -904,7 +904,7 @@ final class AppUninstaller: ObservableObject {
         return .other
     }
 
-    private static func codeSigningIdentity(at appURL: URL,
+    static func codeSigningIdentity(at appURL: URL,
                                             requireValidSignature: Bool)
         -> (teamIDs: Set<String>, groupIDs: Set<String>) {
         var staticCode: SecStaticCode?
@@ -1139,7 +1139,7 @@ final class AppUninstaller: ObservableObject {
         ].map(\.standardizedFileURL)
     }
 
-    private static func darwinUserDirectory(_ name: Int32) -> URL? {
+    static func darwinUserDirectory(_ name: Int32) -> URL? {
         let length = confstr(name, nil, 0)
         guard length > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: length)

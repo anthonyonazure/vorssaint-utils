@@ -26,6 +26,15 @@ enum InstalledApps {
         /// Filled in later by `usage(of:)` for the lists that show them.
         var size: Int64? = nil
         var lastUsed: Date? = nil
+        /// Data the app keeps outside its bundle (see `AppFootprint`), its
+        /// running or open-at-login state, and whether some data folders
+        /// could not be counted. Filled in with the size.
+        var dataSize: Int64? = nil
+        var dataSizeIsPartial = false
+        var activity: AppActivity? = nil
+
+        /// The bundle plus its data, once the bundle is measured.
+        var totalSize: Int64? { size.map { $0 + (dataSize ?? 0) } }
 
         var identity: String? {
             explicitIdentity ?? bundleID

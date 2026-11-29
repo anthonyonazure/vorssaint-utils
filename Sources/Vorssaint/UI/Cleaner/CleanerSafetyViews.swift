@@ -121,6 +121,7 @@ struct StartupBackgroundSections: View {
     let daemons: [StartupItemsManager.Item]
 
     @ObservedObject private var l10n = L10n.shared
+    @ObservedObject private var permissions = Permissions.shared
 
     var body: some View {
         let strings = FeatureStrings.cleanerSafety(l10n.language)
@@ -131,6 +132,10 @@ struct StartupBackgroundSections: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    // macOS keeps the list in a folder only Full Disk Access opens.
+                    if !permissions.fullDiskAccess {
+                        FullDiskAccessNote(compact: true)
+                    }
                 }
                 ForEach(entries) { entryRow($0, strings: strings) }
             }

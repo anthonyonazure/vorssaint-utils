@@ -6,7 +6,8 @@
 # Brings the newest Vorssaint release into macArmyKnife, safely:
 #
 #   1. fetch upstream (remote "origin") and the fork (remote "fork");
-#   2. find the newest upstream release tag (stable vX.Y.Z only, unless
+#   2. check that the signing keychain unlocks (it locks at every restart),
+#      find the newest upstream release tag (stable vX.Y.Z only, unless
 #      --include-betas) and stop quietly if mak/main already contains it;
 #   3. in a separate scratch worktree, merge that tag into a copy of mak/main;
 #   4. run the full test suite, build macArmyKnife, and check the built app
@@ -35,7 +36,8 @@
 # Exit codes: 0 updated or nothing to do · 2 merge conflict · 3 another sync
 # is running · 4 repository not ready (dirty, wrong branch, diverged) · 5 tests
 # failed · 6 build failed · 7 built app failed its checks · 8 install or
-# relaunch failed (previous app restored).
+# relaunch failed (previous app restored) · 9 the signing keychain would not
+# unlock (nothing changed).
 #
 # Report of the last run: ~/Library/Logs/macArmyKnife/last-sync-report.md
 setopt pipefail no_unset
@@ -207,6 +209,23 @@ print(best[1] if best else "")
 ' "$INCLUDE_BETAS"
 }
 
+# ---------------------------------------------------------------- signing keychain
+# macOS locks the signing keychain at every restart, and every build unlocks
+# it with the build's own password. Checking that on every run, even when
+# there is nothing to install, reports a keychain that will not unlock on the
+# day it happens instead of at the next upstream release. The check never
+# creates a certificate and never puts up a password dialog.
+if ! signing_error="$("$REPO/scripts/mak/setup-signing.sh" --check 2>&1 >/dev/null)"; then
+    report 9 "Not run: the signing keychain would not unlock" "Nothing was changed. Every macArmyKnife build is signed from \`$HOME/Library/Keychains/macarmyknife-signing.keychain-db\`, which macOS locks at every restart, and the sync could not unlock it with the build password.
+
+To fix: open Keychain Access, choose the \`macarmyknife-signing\` keychain in the sidebar and unlock it, then run the sync again. Never let a new signing certificate be created instead: macOS would then ask for macArmyKnife's permissions again.
+
+\`\`\`
+$signing_error
+\`\`\`"
+    finish 9
+fi
+
 BASE_SHA="$(git -C "$REPO" rev-parse "$BRANCH")"
 TARGET="${TARGET_OVERRIDE:-$(latest_release_tag)}"
 if [[ -z "$TARGET" ]] || ! git -C "$REPO" rev-parse --verify --quiet "$TARGET^{commit}" >/dev/null; then
@@ -347,7 +366,7 @@ stop_app() {
 sign_installed() {
     local helper="$APP/Contents/Library/LaunchServices/$BUNDLE_ID.fan-control"
     local adapter="$APP/Contents/Frameworks/libVorssaintNowPlaying.dylib"
-    security unlock-keychain -p macarmyknife-signing "$HOME/Library/Keychains/macarmyknife-signing.keychain-db" 2>/dev/null
+    "$REPO/scripts/mak/setup-signing.sh" --check >/dev/null || return 1
     if [[ -f "$helper" ]]; then
         codesign --force --strip-disallowed-xattrs --identifier "$BUNDLE_ID.fan-control" \
             --sign "$SIGNING_IDENTITY" "$helper" || return 1

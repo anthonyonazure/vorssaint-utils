@@ -12,7 +12,13 @@
 # Signing every build with the same certificate keeps macOS permission grants
 # (Accessibility, Screen Recording, Full Disk Access) attached across updates.
 # Idempotent: exits early when the identity already signs.
+#
+# --check: only confirm the existing identity can sign; never create one. The
+# sync uses this so a check can never issue a new certificate by accident.
 set -euo pipefail
+
+CHECK_ONLY=0
+[[ "${1:-}" == "--check" ]] && CHECK_ONLY=1
 
 IDENTITY="macArmyKnife Signing"
 KC="$HOME/Library/Keychains/macarmyknife-signing.keychain-db"
@@ -20,10 +26,16 @@ KC="$HOME/Library/Keychains/macarmyknife-signing.keychain-db"
 # only lets scripted builds unlock it, as Tools/setup-signing.sh does.
 KCPASS="macarmyknife-signing"
 
+UNLOCK_REFUSED=0
 identity_can_sign() {
     local probe signed=1
-    # Locked after every reboot; a locked keychain cannot sign.
-    security unlock-keychain -p "$KCPASS" "$KC" 2>/dev/null || true
+    # Locked after every reboot; a locked keychain cannot sign. If it will not
+    # unlock with the build password, stop here: asking codesign anyway makes
+    # macOS put up a password dialog, which a scheduled sync must never do.
+    if ! security unlock-keychain -p "$KCPASS" "$KC" 2>/dev/null; then
+        UNLOCK_REFUSED=1
+        return 1
+    fi
     probe="$(mktemp)"
     cp /bin/echo "$probe"
     codesign --force --strip-disallowed-xattrs --sign "$IDENTITY" "$probe" >/dev/null 2>&1 && signed=0
@@ -39,8 +51,18 @@ fi
 if [[ -e "$KC" ]]; then
     # Never reissue silently: a new certificate would orphan every permission
     # macOS granted to the old one. Stop and let a person decide.
-    echo "✗ $KC exists but cannot sign as '$IDENTITY'." >&2
+    if (( UNLOCK_REFUSED )); then
+        echo "✗ $KC did not unlock with the build password." >&2
+        echo "  Unlock the 'macarmyknife-signing' keychain once in Keychain Access, then run again." >&2
+    else
+        echo "✗ $KC exists but cannot sign as '$IDENTITY'." >&2
+    fi
     echo "  Not replacing it automatically (permission grants are tied to it)." >&2
+    exit 1
+fi
+
+if (( CHECK_ONLY )); then
+    echo "✗ No signing keychain at $KC; --check never creates one." >&2
     exit 1
 fi
 

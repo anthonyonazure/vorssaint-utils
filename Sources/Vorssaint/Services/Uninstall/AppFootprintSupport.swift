@@ -23,9 +23,9 @@ enum AppUsageOrder {
     }
 
     static func lastUsed(_ app: InstalledApps.InstalledApp) -> LastUsed? {
-        guard app.size != nil else { return nil }
+        guard let usage = app.usage else { return nil }
         if let activity = app.activity { return .active(activity) }
-        if let date = app.lastUsed { return .date(date) }
+        if let date = usage.lastUsed { return .date(date) }
         return .unknown
     }
 
@@ -47,11 +47,14 @@ enum AppUsageOrder {
     }
 
     /// Biggest total first: the bundle plus the data it keeps elsewhere.
-    /// Apps still being measured sit last.
+    /// An app whose size could not be read follows the measured ones, and
+    /// apps still being measured sit last.
     static func bySize(_ apps: [InstalledApps.InstalledApp]) -> [InstalledApps.InstalledApp] {
         apps.sorted { lhs, rhs in
             let (a, b) = (lhs.totalSize ?? -1, rhs.totalSize ?? -1)
-            return a != b ? a > b : byName(lhs, rhs)
+            if a != b { return a > b }
+            if (lhs.usage == nil) != (rhs.usage == nil) { return lhs.usage != nil }
+            return byName(lhs, rhs)
         }
     }
 

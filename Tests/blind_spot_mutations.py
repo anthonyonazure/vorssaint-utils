@@ -66,7 +66,7 @@ MUTATIONS = [
     # 6. Footprint
     ("the size sort uses the bundle alone", UNINSTALL + "AppFootprintSupport.swift",
      "            let (a, b) = (lhs.totalSize ?? -1, rhs.totalSize ?? -1)",
-     "            let (a, b) = (lhs.size ?? -1, rhs.size ?? -1)",
+     "            let (a, b) = (lhs.usage?.size ?? -1, rhs.usage?.size ?? -1)",
      "the size sort uses the bundle plus its data, not the bundle alone"),
     ("the footprint claims a group another app shares", UNINSTALL + "AppFootprintSupport.swift",
      "        let groups = mayClaim ? groupIDs.subtracting(groupIDsElsewhere) : []",

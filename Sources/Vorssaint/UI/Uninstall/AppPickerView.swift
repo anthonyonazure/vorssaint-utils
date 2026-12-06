@@ -166,6 +166,7 @@ struct AppPickerView: View {
                             AppPickerRow(app: app, compact: compact, showsUsage: showsUsage)
                         }
                         .buttonStyle(.plain)
+                        .help(lastUsedHelp(for: app))
                     }
                 }
                 .padding(.vertical, 3)
@@ -174,11 +175,27 @@ struct AppPickerView: View {
         }
     }
 
+    /// The use line (in use, a date, or unknown), then the app and its data
+    /// separately once both are measured, and a note when some data could
+    /// not be counted.
+    private func lastUsedHelp(for app: InstalledApps.InstalledApp) -> String {
+        guard showsUsage, let usage = app.usage else { return "" }
+        let safety = FeatureStrings.cleanerSafety(l10n.language)
+        var lines = [AppUsageText.line(for: app, time: .shortened, strings: l10n.s, safety: safety) ?? ""]
+        if let size = usage.size, let data = app.dataSize {
+            lines.append(String(format: safety.footprintFormat,
+                                ByteCountFormatter.string(fromByteCount: size, countStyle: .file),
+                                ByteCountFormatter.string(fromByteCount: data, countStyle: .file)))
+        }
+        if app.dataSizeIsPartial { lines.append(safety.footprintPartial) }
+        return lines.joined(separator: "\n")
+    }
+
     private func loadAppsIfNeeded() {
         guard !isLoading else { return }
         if !apps.isEmpty {
             // Coming back to a list whose measuring was stopped: finish it.
-            let unmeasured = apps.filter { $0.size == nil || $0.dataSize == nil }
+            let unmeasured = apps.filter { $0.usage == nil || $0.dataSize == nil }
             if showsUsage, !unmeasured.isEmpty { measureUsage(of: unmeasured) }
             return
         }
@@ -206,40 +223,41 @@ struct AppPickerView: View {
         let includeContainers = Permissions.shared.fullDiskAccess
         DispatchQueue.global(qos: .utility).async {
             let login = AppFootprintScanner.appsStartingAtLogin()
-            var bundles: [String: (size: Int64, lastUsed: Date?, activity: AppActivity?)] = [:]
-            var data: [String: (size: Int64, partial: Bool)] = [:]
-            func publish() {
-                let (bundleChunk, dataChunk) = (bundles, data)
-                bundles = [:]
-                data = [:]
-                DispatchQueue.main.async {
-                    for index in apps.indices {
-                        if let measured = bundleChunk[apps[index].id] {
-                            apps[index].size = measured.size
-                            apps[index].lastUsed = measured.lastUsed
-                            apps[index].activity = measured.activity
-                        }
-                        if let measured = dataChunk[apps[index].id] {
-                            apps[index].dataSize = measured.size
-                            apps[index].dataSizeIsPartial = measured.partial
-                        }
-                    }
-                }
+            var activities: [String: AppActivity] = [:]
+            for app in loaded {
+                activities[app.id] = AppUsageOrder.activity(of: app.url, bundleID: app.bundleID,
+                                                            running: running, login: login)
             }
             // First every bundle, so the list fills in quickly; then the data
             // each app keeps elsewhere, which takes longer. Closing the picker
             // stops either walk inside the item being measured, and the
             // half-counted size is dropped, not shown.
-            for app in loaded {
-                guard let usage = InstalledApps.usage(of: app.url, cancel: cancellation) else { return }
-                bundles[app.id] = (usage.size, usage.lastUsed,
-                                   AppUsageOrder.activity(of: app.url, bundleID: app.bundleID,
-                                                          running: running, login: login))
-                if bundles.count >= 8 { publish() }
+            InstalledApps.measureUsage(of: loaded, cancel: cancellation) { batch in
+                DispatchQueue.main.async {
+                    guard !cancellation.isCancelled else { return }
+                    for index in apps.indices {
+                        guard let usage = batch[apps[index].id] else { continue }
+                        apps[index].usage = usage
+                        apps[index].activity = activities[apps[index].id]
+                    }
+                }
             }
-            publish()
+            guard !cancellation.isCancelled else { return }
             let footprint = AppFootprintScanner(apps: everyApp, includeContainers: includeContainers,
                                                 cancel: cancellation)
+            var data: [String: (size: Int64, partial: Bool)] = [:]
+            func publish() {
+                let chunk = data
+                data = [:]
+                DispatchQueue.main.async {
+                    guard !cancellation.isCancelled else { return }
+                    for index in apps.indices {
+                        guard let measured = chunk[apps[index].id] else { continue }
+                        apps[index].dataSize = measured.size
+                        apps[index].dataSizeIsPartial = measured.partial
+                    }
+                }
+            }
             for app in loaded {
                 guard let size = footprint.dataSize(of: app, cancel: cancellation) else { return }
                 data[app.id] = (size, footprint.isPartial)
@@ -256,37 +274,12 @@ private struct AppPickerRow: View {
     var compact: Bool
     var showsUsage = false
 
-    private var safety: CleanerSafetyStrings { FeatureStrings.cleanerSafety(l10n.language) }
-
-    /// "Running now", "Opens at login", "Last used: <date>" or "Last used: unknown".
-    private func usageText(time: Date.FormatStyle.TimeStyle) -> String? {
-        switch AppUsageOrder.lastUsed(app) {
-        case .active(.running)?: return safety.runningNow
-        case .active(.opensAtLogin)?: return safety.opensAtLogin
-        case let .date(date)?:
-            return String(format: l10n.s.uninstallerLastUsedFormat, date.formatted(date: .abbreviated, time: time))
-        case .unknown?: return safety.lastUsedUnknown
-        case nil: return nil
-        }
-    }
-
-    private var lastUsedHelp: String {
-        guard showsUsage, let size = app.size else { return "" }
-        var lines = [usageText(time: .shortened) ?? ""]
-        if let data = app.dataSize {
-            lines.append(String(format: safety.footprintFormat,
-                                ByteCountFormatter.string(fromByteCount: size, countStyle: .file),
-                                ByteCountFormatter.string(fromByteCount: data, countStyle: .file)))
-        }
-        if app.dataSizeIsPartial { lines.append(safety.footprintPartial) }
-        return lines.joined(separator: "\n")
-    }
-
     var body: some View {
         HStack(spacing: compact ? 7 : 10) {
             Image(nsImage: app.icon)
                 .resizable()
                 .frame(width: compact ? 20 : 28, height: compact ? 20 : 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 let location = app.identity.flatMap(InstalledApps.location(for:))
                 Text(app.name)
@@ -300,14 +293,18 @@ private struct AppPickerRow: View {
             }
             Spacer(minLength: 0)
             if showsUsage {
-                if let total = app.totalSize {
+                if app.usage != nil {
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
-                             + (app.dataSizeIsPartial ? "+" : ""))
+                        // The bundle plus its data; a + marks data that could
+                        // not all be counted without Full Disk Access.
+                        Text(app.totalSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                                                 + (app.dataSizeIsPartial ? "+" : "") }
+                             ?? l10n.s.uninstallerSizeUnavailable)
                             .font(.system(size: compact ? 10 : 11.5))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                        if let usage = usageText(time: .omitted) {
+                        if let usage = AppUsageText.line(for: app, time: .omitted, strings: l10n.s,
+                                                         safety: FeatureStrings.cleanerSafety(l10n.language)) {
                             Text(usage)
                                 .font(.system(size: compact ? 8.5 : 10))
                                 .foregroundStyle(app.activity == nil ? .tertiary : .secondary)
@@ -322,7 +319,6 @@ private struct AppPickerRow: View {
         .contentShape(Rectangle())
         .padding(.horizontal, compact ? 5 : 8)
         .padding(.vertical, compact ? 5 : 7)
-        .help(lastUsedHelp)
         .background {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color.primary.opacity(0.001))
@@ -330,22 +326,19 @@ private struct AppPickerRow: View {
     }
 }
 
-/// How the uninstaller's app list is ordered. Size puts the biggest total
-/// footprint first; last used puts the apps opened longest ago first, so the
-/// ones nobody needs are at the top, and keeps apps in use or with no recorded
-/// date out of that top (see `AppUsageOrder`). Apps still being measured
-/// always sit last.
-enum AppListSort: Hashable {
-    case name, size, lastUsed
-
-    static func sorted(_ apps: [InstalledApps.InstalledApp], by order: AppListSort) -> [InstalledApps.InstalledApp] {
-        switch order {
-        case .name:
-            return apps
-        case .size:
-            return AppUsageOrder.bySize(apps)
-        case .lastUsed:
-            return AppUsageOrder.byLastUsed(apps)
+/// What the uninstaller's list says about an app's use, on its row and in
+/// its hover tip: "Running now", "Opens at login", "Last used: <date>" or
+/// "Last used: unknown". Nil while the app is still being measured.
+private enum AppUsageText {
+    static func line(for app: InstalledApps.InstalledApp, time: Date.FormatStyle.TimeStyle,
+                     strings: Strings, safety: CleanerSafetyStrings) -> String? {
+        switch AppUsageOrder.lastUsed(app) {
+        case .active(.running)?: return safety.runningNow
+        case .active(.opensAtLogin)?: return safety.opensAtLogin
+        case let .date(date)?:
+            return String(format: strings.uninstallerLastUsedFormat, date.formatted(date: .abbreviated, time: time))
+        case .unknown?: return safety.lastUsedUnknown
+        case nil: return nil
         }
     }
 }

@@ -11,9 +11,8 @@ enum AppFootprintTests {
                     activity: AppActivity? = nil) -> InstalledApps.InstalledApp {
         var app = InstalledApps.InstalledApp(id: "/Applications/\(name).app", name: name, bundleID: "org.example.\(name)",
                                              url: URL(fileURLWithPath: "/Applications/\(name).app"), isSystem: false)
-        app.size = size
+        app.usage = size.map { InstalledApps.Usage(size: $0, lastUsed: lastUsed) }
         app.dataSize = data
-        app.lastUsed = lastUsed
         app.activity = activity
         return app
     }

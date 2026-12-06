@@ -3886,6 +3886,10 @@ final class NotchService: ObservableObject {
         // Remember the room the menus allow, so a status item that leaves
         // gives it back; while one covers the island it stays withdrawn.
         menuSpaceRoom = wing
+        // The footprint held while an item covered the island is where it was
+        // parked. Parked somewhere else, that no longer describes it: forget
+        // it, and the refresh below checks the new place for items.
+        if statusItemOverlap, geometry.menuEdge != edge { stopStatusItemOverlapMonitoring() }
         let room = statusItemOverlap ? nil : wing
         guard geometry.menuEdge != edge || geometry.compactSideRoom != room else { return }
         geometry.menuEdge = edge

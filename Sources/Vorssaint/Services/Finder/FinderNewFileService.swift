@@ -99,7 +99,10 @@ enum FinderNewFileService {
     /// Finder Sync enablement is a PlugInKit user election, not a TCC grant.
     /// Only an explicit Clear all permissions/uninstall may change it.
     static func clearExtensionPermission() -> Bool {
-        #if VORSSAINT_DEVELOPMENT
+        #if MACARMYKNIFE
+        // macArmyKnife: reset its own extension, never the official app's.
+        let id = ForkIdentity.bundleID + ".finder-new-file"
+        #elseif VORSSAINT_DEVELOPMENT
         let id = "com.vorssaint.utils.dev.finder-new-file"
         #else
         let id = "com.vorssaint.utils.finder-new-file"

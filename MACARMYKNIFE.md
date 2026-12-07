@@ -27,6 +27,9 @@ Identity, per the upstream `TRADEMARKS.md`:
 - Its own name (macArmyKnife), icon, bundle identifier
   (`io.github.anthonyonazure.macarmyknife`), and self-signed signing identity
   ("macArmyKnife Signing").
+- Its own Finder New File URL scheme (`macarmyknife-new-file`), menu
+  preferences domain and extension label, so the Finder menu reaches this app
+  and never the official Vorssaint.
 - No update feed: the built-in updater is switched off so it can never install
   the official Vorssaint over this app. Upstream releases arrive through
   `scripts/sync-upstream.sh`, which merges each new Vorssaint release into

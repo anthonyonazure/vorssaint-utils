@@ -340,6 +340,30 @@ binary="$BUILT/Contents/MacOS/$APP_NAME"
 for marker in "${FEATURE_MARKERS[@]}"; do
     grep -q -a -- "${marker%%:*}" "$binary" 2>/dev/null || problems+=("missing feature: ${marker#*:}")
 done
+# Finder New File must reach this app: the scheme the app registers, the
+# preferences domain the extension may read and the extension id all have to
+# be macArmyKnife's, in both programs. Vorssaint's would leave the menu empty
+# or wake the official app.
+appex="$BUILT/Contents/PlugIns/VorssaintFinderNewFile.appex"
+finder_scheme="macarmyknife-new-file"
+finder_domain="$BUNDLE_ID.finder-new-file-menu"
+[[ "$(pb 'CFBundleURLTypes:0:CFBundleURLSchemes:0')" == "$finder_scheme" ]] \
+    || problems+=("Finder New File: the app registers '$(pb 'CFBundleURLTypes:0:CFBundleURLSchemes:0')', not $finder_scheme")
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$appex/Contents/Info.plist" 2>/dev/null)" == "$BUNDLE_ID.finder-new-file" ]] \
+    || problems+=("Finder New File: the extension id is not $BUNDLE_ID.finder-new-file")
+appex_entitlements="$(codesign -d --entitlements - --xml "$appex" 2>/dev/null)"
+[[ "$appex_entitlements" == *"$finder_domain"* ]] \
+    || problems+=("Finder New File: the extension may not read $finder_domain")
+for program in "$binary" "$appex/Contents/MacOS/VorssaintFinderNewFile"; do
+    program_strings="$(strings -a "$program" 2>/dev/null)"
+    for wanted in "$finder_scheme" "$finder_domain"; do
+        grep -qxF -- "$wanted" <<< "$program_strings" || problems+=("Finder New File: ${program:t} does not use $wanted")
+    done
+    for stale in vorssaint-new-file vorssaint-dev-new-file com.vorssaint.utils.finder-new-file \
+                 com.vorssaint.utils.finder-new-file-menu com.vorssaint.utils.dev.finder-new-file-menu; do
+        grep -qxF -- "$stale" <<< "$program_strings" && problems+=("Finder New File: ${program:t} still uses $stale")
+    done
+done
 if (( ${#problems} )); then
     report 7 "Stopped: the new build failed its checks" "Nothing installed was changed and \`$BRANCH\` did not move.
 

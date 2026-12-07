@@ -80,6 +80,35 @@ enum ForkIdentityContractTests {
             suite.expect(fan.components(separatedBy: "#if VORSSAINT_DEVELOPMENT || MACARMYKNIFE").count - 1 == 4,
                          "the fan helper pins the self-signed certificate for macArmyKnife")
         }
+
+        // Tests compile as upstream, so these read the macArmyKnife branches as
+        // text; the sync also checks the built app (scripts/sync-upstream.sh).
+        suite.run("fork identity: Finder New File reaches macArmyKnife, not Vorssaint") {
+            let id = ForkIdentity.bundleID
+            let support = source("Sources/Vorssaint/Core/FinderNewFileSupport.swift")
+            suite.expect(firstStatement(after: "static var scheme: String {", in: support) == "#if MACARMYKNIFE"
+                            && body(of: "static var scheme: String {", in: support)
+                                .contains("return \"macarmyknife-new-file\"\n        #elseif VORSSAINT_DEVELOPMENT"),
+                         "requests use macArmyKnife's own URL scheme")
+            suite.expect(firstStatement(after: "private static var menuDomain: CFString {", in: support) == "#if MACARMYKNIFE"
+                            && body(of: "private static var menuDomain: CFString {", in: support)
+                                .contains("return \"\(id).finder-new-file-menu\" as CFString\n        #elseif VORSSAINT_DEVELOPMENT"),
+                         "the menu is shared through macArmyKnife's own preferences domain")
+            let service = source("Sources/Vorssaint/Services/Finder/FinderNewFileService.swift")
+            suite.expect(firstStatement(after: "static func clearExtensionPermission()", in: service) == "#if MACARMYKNIFE"
+                            && body(of: "static func clearExtensionPermission()", in: service)
+                                .contains("let id = ForkIdentity.bundleID + \".finder-new-file\"\n        #elseif"),
+                         "Clear all permissions resets macArmyKnife's extension")
+            let build = source("build.sh")
+            suite.expect(build.contains("Set :CFBundleIdentifier $APP_BUNDLE_ID.finder-new-file\"")
+                            && build.contains("shared-preference.read-only:0 string $APP_BUNDLE_ID.finder-new-file-menu\""),
+                         "build.sh stamps the extension id and the readable domain from the bundle id")
+            let rebrand = source("scripts/mak/rebrand-bundle.sh")
+            suite.expect(rebrand.contains("pb \"Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 macarmyknife-new-file\""),
+                         "the app registers macArmyKnife's URL scheme")
+            suite.expect(rebrand.contains("Set :CFBundleDisplayName macArmyKnife New File"),
+                         "System Settings lists the extension as macArmyKnife")
+        }
     }
 
     private static func source(_ path: String) -> String {

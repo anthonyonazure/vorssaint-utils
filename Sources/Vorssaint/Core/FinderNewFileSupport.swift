@@ -259,7 +259,10 @@ struct FinderNewFileRequest: Codable, Equatable {
     }
 
     static var scheme: String {
-        #if VORSSAINT_DEVELOPMENT
+        #if MACARMYKNIFE
+        // macArmyKnife: its own scheme, registered by scripts/mak/rebrand-bundle.sh.
+        return "macarmyknife-new-file"
+        #elseif VORSSAINT_DEVELOPMENT
         return "vorssaint-dev-new-file"
         #else
         return "vorssaint-new-file"
@@ -326,7 +329,11 @@ enum FinderNewFileExtensionElection {
 
 enum FinderNewFileExchange {
     private static var menuDomain: CFString {
-        #if VORSSAINT_DEVELOPMENT
+        #if MACARMYKNIFE
+        // macArmyKnife: ForkIdentity.bundleID + ".finder-new-file-menu", the domain
+        // build.sh lets the extension read. The extension does not compile ForkIdentity.
+        return "io.github.anthonyonazure.macarmyknife.finder-new-file-menu" as CFString
+        #elseif VORSSAINT_DEVELOPMENT
         return "com.vorssaint.utils.dev.finder-new-file-menu" as CFString
         #else
         return "com.vorssaint.utils.finder-new-file-menu" as CFString

@@ -8,6 +8,7 @@
 # with the Developer variant); this adds what only macArmyKnife needs:
 #   - its own icon, menu bar glyph and in-app mark instead of Vorssaint's;
 #   - permission prompts and the copyright line that name macArmyKnife;
+#   - the Finder New File URL scheme and extension label (added 2026-12-07);
 #   - the GPL licence and the modification notice inside the app.
 #
 # Usage: scripts/mak/rebrand-bundle.sh <path/to/macArmyKnife.app>
@@ -47,8 +48,28 @@ plutil -replace NSHumanReadableCopyright -string \
 cp LICENSE "$RES/LICENSE.txt"
 cp MACARMYKNIFE.md "$RES/MACARMYKNIFE.md"
 
+# Finder New File: build.sh gives every non-release variant the Developer
+# app's URL scheme. macArmyKnife registers its own, matching
+# FinderNewFileRequest.scheme under MACARMYKNIFE. The Finder extension keeps
+# its file name (the host checks the sender by it) but is labelled
+# macArmyKnife wherever System Settings lists it.
+pb "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 macarmyknife-new-file"
+APPEX="$BUNDLE/Contents/PlugIns/VorssaintFinderNewFile.appex"
+APPEX_PLIST="$APPEX/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName macArmyKnife New File" "$APPEX_PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName macArmyKnife New File" "$APPEX_PLIST"
+APPEX_STRINGS=("$APPEX"/Contents/Resources/*.lproj/InfoPlist.strings(N))
+for strings in "${APPEX_STRINGS[@]}"; do
+    perl -CSD -pi -e 's/\bVorssaint\b/macArmyKnife/g' "$strings"
+done
+
 if grep -q 'Vorssaint' <(pb "Print" | grep 'UsageDescription'); then
     echo "✗ a permission prompt still names Vorssaint" >&2
+    exit 1
+fi
+if grep -q 'Vorssaint' <(/usr/libexec/PlistBuddy -c "Print" "$APPEX_PLIST" | grep 'CFBundle.*Name') \
+    || { (( ${#APPEX_STRINGS} )) && grep -q 'Vorssaint' "${APPEX_STRINGS[@]}"; }; then
+    echo "✗ the Finder extension is still labelled Vorssaint" >&2
     exit 1
 fi
 echo "  rebranded bundle as macArmyKnife"

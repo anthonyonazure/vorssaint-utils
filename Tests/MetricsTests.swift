@@ -38,6 +38,8 @@ struct MetricsTests {
                 PointerInputFeatureTests.run(suite)
                 EventTapLifetimeTests.run(suite)
                 EventTapInstallationTests.run(suite)
+                MainThreadGateTests.run(suite)
+                MainHandledTapTests.run(suite)
                 MouseNavigationTapTransitionContract.MouseNavigationService.transitionChecks(suite)
                 MouseSpacesGestureTapTests.run(suite)
                 SmoothScrollRoutingTests.run(suite)
@@ -53,7 +55,10 @@ struct MetricsTests {
             }),
             ("scroll-speed", { ScrollSpeedTests.run(suite) }),
             ("linear-scroll", { LinearScrollTapTests.run(suite) }),
-            ("preferences", { PreferencesFeatureTests.run(suite) }),
+            ("preferences", {
+                PreferencesFeatureTests.run(suite)
+                DefaultsChangeObserverTests.run(suite)
+            }),
             ("app-management", {
                 AppManagementFeatureTests.run(suite)
                 DiskImageHomebrewTests.run(suite)
@@ -91,6 +96,7 @@ struct MetricsTests {
                 AirPlayIdleContract.run(suite)
                 MixerInputVolumeContract.run(suite)
                 MixerPercentKeyTests.run(suite)
+                MixerLimiterIdleTests.run(suite)
                 MixerFeatureTests.run(suite)
             }),
             ("audio-priority", { AudioPriorityTests.run(suite) }),
@@ -133,6 +139,10 @@ struct MetricsTests {
                 RecorderFeatureTests.run(suite)
                 RecorderZoomAimingTests.run(suite)
                 RecorderExportSpeedTests.run(suite)
+                RecorderExportEncoderTests.run(suite)
+                RecorderExportPresetTests.run(suite)
+                RecorderCaptureRateTests.run(suite)
+                RecorderExportEndingTests.run(suite)
                 RecorderExportControlsTests.run(suite)
                 RecorderExportRenderingTests.run(suite)
                 RecorderFastGIFExportTests.run(suite)
@@ -157,6 +167,7 @@ struct MetricsTests {
             ("agents", { NotchAgentTests.run(suite) }),
             ("features", {
                 FeatureCatalogTests.run(suite)
+                PermissionScopeTests.run(suite)
                 MenuPanelSectionGateContract.run(suite)
                 StartupGatingTests.run(suite)
             }),
@@ -165,6 +176,7 @@ struct MetricsTests {
                 UtilitiesFeatureTests.run(suite)
                 TextSnippetExpansionTests.run(suite)
                 QuickTogglesAlertTests.run(suite)
+                MenuPanelHoldContract.run(suite)
                 QuickTogglesQuitAllTests.run(suite)
                 QuitAppsRuntimeTests.run(suite)
                 PortManagerRefreshTests.run(suite)
@@ -199,6 +211,7 @@ struct MetricsTests {
             }),
             ("storage", {
                 RecentCaptureStoreTests.run(suite)
+                RecorderDiskSpaceTests.run(suite)
                 RecorderPresetImageStoreTests.run(suite)
                 StorageFeatureTests.run(suite)
                 ScratchpadStoreContractTests.run(suite)
@@ -234,6 +247,7 @@ struct MetricsTests {
                 CleanerLastRunContract.run(suite)
                 CleanerScanFlowTests.run(suite)
                 CleanerLayoutTests.run(suite)
+                CleanerRowPagingTests.run(suite)
             }),
             ("homebrew-filter", { PanelHomebrewFilterPickerTests.run(suite) }),
             ("uninstaller", {

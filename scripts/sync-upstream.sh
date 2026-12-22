@@ -404,7 +404,11 @@ sign_installed() {
 restore_previous() {
     say "restoring the previous app"
     stop_app
-    rm -rf "$APP"
+    if [[ -e "$APP" ]]; then
+        local failed_dir
+        failed_dir="$(mktemp -d "$STATE_DIR/failed-install.XXXXXX")" || return 1
+        mv "$APP" "$failed_dir/" || return 1
+    fi
     if [[ -d "$BACKUP_APP" ]]; then
         mv "$BACKUP_APP" "$APP" && open "$APP"
     fi
@@ -414,7 +418,11 @@ was_running=0
 app_running && was_running=1
 say "installing (the app quits for a few seconds)"
 mkdir -p "${BACKUP_APP:h}"
-rm -rf "$BACKUP_APP"
+# Keep older backups too; an update must never delete an installed app copy.
+if [[ -e "$BACKUP_APP" ]]; then
+    archive_dir="$(mktemp -d "$STATE_DIR/previous-archive.XXXXXX")" || finish 8
+    mv "$BACKUP_APP" "$archive_dir/" || finish 8
+fi
 if ! stop_app; then
     report 8 "Stopped: could not quit the running app" "Nothing installed was changed and \`$BRANCH\` did not move."
     finish 8

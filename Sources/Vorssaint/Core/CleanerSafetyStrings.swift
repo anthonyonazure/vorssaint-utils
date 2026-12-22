@@ -38,7 +38,8 @@ struct CleanerSafetyStrings {
 extension FeatureStrings {
     static func cleanerSafety(_ language: AppLanguage) -> CleanerSafetyStrings {
         switch language {
-        case .enUS, .nl, .cs, .ca: return .enUS
+        case .enUS, .cs, .ca: return .enUS
+        case .nl: return .nl
         case .ptBR: return .ptBR
         case .tr: return .tr
         case .ru: return .ru
@@ -58,6 +59,35 @@ extension FeatureStrings {
 }
 
 extension CleanerSafetyStrings {
+    static let nl = CleanerSafetyStrings(
+        inUseFormat: "In gebruik door %@",
+        inUseSomeApp: "een andere app",
+        skippedInUseFormat: "Niet verwijderd: nog geopend in %@. Sluit de app af en probeer het opnieuw.",
+        skippedProtected: "Niet verwijderd: hoort bij een codeopslagplaats, database of fotocatalogus",
+        fullDiskAccessNote: "Zonder volledige schijftoegang kunnen sommige mappen niet worden gelezen. Er kunnen dus bestanden ontbreken in deze lijst.",
+        unreadableFoldersFormat: "Mappen overgeslagen omdat ze niet konden worden gelezen: %d. Deze lijst kan onvolledig zijn.",
+        cloudCopy: "In iCloud: verplaatsen naar de prullenmand verwijdert dit ook van je andere apparaten",
+        sharedSpace: "Deelt schijfruimte met een ander bestand, dus verwijderen maakt weinig of geen ruimte vrij",
+        freesUpToFormat: "Maakt tot %@ vrij",
+        upToFormat: "Tot %@",
+        removedUpToFormat: "Tot %@ verwijderd",
+        lastUsedUnknown: "Laatst gebruikt: onbekend",
+        runningNow: "Nu actief",
+        opensAtLogin: "Opent bij inloggen",
+        footprintFormat: "App %1$@ + gegevens %2$@",
+        footprintPartial: "Zonder volledige schijftoegang worden sommige appgegevens niet meegeteld",
+        startupBackgroundSection: "Inlogonderdelen en achtergrondonderdelen (alleen bekijken)",
+        startupDaemonSection: "Systeemdiensten (alleen bekijken)",
+        startupOpenSettings: "Instellingen voor inlogonderdelen…",
+        startupHelperFormat: "Inloghulpprogramma van %@",
+        startupAgentFormat: "Achtergrondagent van %@",
+        startupDaemonFormat: "Systeemdienst van %@",
+        startupDaemonSource: "Uit /Library/LaunchDaemons. Wijzigen vereist een beheerder.",
+        startupOn: "Aan",
+        startupOff: "Uit",
+        startupUnreadable: "De lijst met inlogonderdelen kon niet worden gelezen. Open de instellingen voor inlogonderdelen om deze te bekijken."
+    )
+
     static let enUS = CleanerSafetyStrings(
         inUseFormat: "In use by %@",
         inUseSomeApp: "another app",

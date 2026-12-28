@@ -21,6 +21,9 @@ Features added on top of Vorssaint:
 - Command bar quick tools: dice, random data, number bases, hashes, time zones,
   word definitions and remembered recent commands.
 - Dynamic Island placement after the app menus on notched displays.
+- Idle display dimming with immediate physical-input restoration and
+  process-owned overlays that disappear on exit; see
+  [behavior and validation limits](docs/idle-display-dimming.md).
 
 Identity, per the upstream `TRADEMARKS.md`:
 

@@ -70,6 +70,18 @@ struct BrightnessDisplay: Identifiable, Equatable {
 /// coalesce to the newest value per display.
 final class BrightnessService: ObservableObject {
     static let shared = BrightnessService()
+    private let idleOverlay = IdleDisplayOverlay()
+
+    /// Independent of the brightness sliders and gamma baselines. Removing
+    /// this temporary layer reveals the exact current picture on every panel.
+    /// LidDisplayDimmer and automatic brightness keep their own state intact.
+    @discardableResult
+    func setIdleDimming(_ dimmed: Bool) -> Bool {
+        precondition(Thread.isMainThread)
+        if dimmed { return idleOverlay.show() }
+        idleOverlay.hide()
+        return true
+    }
     private static let sharedKeyboardLightBridge = KeyboardLightBridge()
     static var keyboardLightIsSupported: Bool { sharedKeyboardLightBridge != nil }
 

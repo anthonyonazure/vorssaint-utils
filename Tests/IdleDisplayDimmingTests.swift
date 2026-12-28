@@ -31,6 +31,10 @@ enum IdleDisplayDimmingTests {
                "new installs default to a ten-minute interval")
         expect(AppFeature.brightness.enabledKeys.contains(DefaultsKey.idleDisplayDimmingEnabled),
                "idle-only dimming engages the display feature and its permission reporting")
+        expect(AppFeature.brightness.commandBarToggleKey == DefaultsKey.brightnessControlEnabled,
+               "the existing brightness command still controls the sliders, independently of idle dimming")
+        expect(AppFeature.audioPriority.commandBarToggleKey == nil,
+               "unrelated multi-control features keep explicit command routing")
         let rig = Rig()
         rig.input()
         rig.now += 599

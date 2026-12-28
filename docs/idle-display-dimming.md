@@ -64,7 +64,7 @@ include the dim layer. See Apple's documentation for
 
 ## Validation
 
-`./build.sh --test-suite=idle-display-dimming` runs 53 fake-based checks against
+`./build.sh --test-suite=idle-display-dimming` runs 55 fake-based checks against
 the production controller: the ten-minute boundary, custom delay, generated
 input, immediate restore, repeated callbacks, each restore condition, failed
 overlay creation, monitoring failure, media inhibition, and assertion filtering.

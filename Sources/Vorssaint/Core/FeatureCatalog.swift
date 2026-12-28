@@ -302,6 +302,14 @@ extension AppFeature {
         }
     }
 
+    /// Preserve the existing brightness command when idle dimming adds a
+    /// second independent switch. Other multi-control features need explicit
+    /// command rows rather than guessing which preference to change.
+    var commandBarToggleKey: String? {
+        if self == .brightness { return DefaultsKey.brightnessControlEnabled }
+        return enabledKeys.count == 1 ? enabledKeys.first : nil
+    }
+
     /// Turn on the feature's main behavior at install time. Features with
     /// several independent controls start with one useful behavior, except
     /// audio priority, whose output and input controls work together. The

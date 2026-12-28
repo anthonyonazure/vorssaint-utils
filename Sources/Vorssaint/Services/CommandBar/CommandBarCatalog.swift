@@ -313,8 +313,7 @@ enum CommandBarCatalog {
             }
             // Two keys means two different switches; which one a single row
             // would flip is a guess, and a guess here changes the person's Mac.
-            guard feature.enabledKeys.count == 1,
-                  let key = feature.enabledKeys.first else { return [] }
+            guard let key = feature.commandBarToggleKey else { return [] }
             let name = feature.hubTitle(s, hub: hub, language: language)
             return [entry(for: feature,
                           key: key,

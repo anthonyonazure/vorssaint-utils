@@ -295,6 +295,8 @@ if (( TEST )); then
     TEST_OBJECT_DIR="build/objects/tests"
     mkdir -p "$TEST_OBJECT_DIR"
     TEST_SOURCES=(
+        Sources/Vorssaint/Services/Display/IdleDisplayDimmingSupport.swift
+        Sources/Vorssaint/Core/IdleDisplayDimmingStrings.swift
         Sources/Vorssaint/Services/Media/MediaSupport.swift
         Sources/Vorssaint/Services/EventTapSupport.swift
         Sources/Vorssaint/Services/MainThreadGate.swift

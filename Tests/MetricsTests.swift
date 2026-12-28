@@ -14,6 +14,7 @@ struct MetricsTests {
             suite.finish()
         }
         let groups: [(String, () -> Void)] = [
+            ("idle-display-dimming", { IdleDisplayDimmingTests.run { suite.expect($0, $1) } }),
             ("harness", {
                 TestHarnessTests.run(suite)
                 PreferenceNamespaceTests.run(suite)

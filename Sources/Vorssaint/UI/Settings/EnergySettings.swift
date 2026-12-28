@@ -15,6 +15,9 @@ struct EnergySettings: View {
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var extraBrightness = ExtraBrightnessService.shared
     @ObservedObject private var brightness = BrightnessService.shared
+    @ObservedObject private var idleDimming = IdleDisplayDimmingService.shared
+    @AppStorage(DefaultsKey.idleDisplayDimmingEnabled) private var idleDimmingEnabled = false
+    @AppStorage(DefaultsKey.idleDisplayDimmingMinutes) private var idleDimmingMinutes = 10
     @AppStorage(DefaultsKey.brightnessControlEnabled) private var brightnessEnabled = false
     @AppStorage(DefaultsKey.brightnessKeysEnabled) private var brightnessKeysEnabled = false
     @AppStorage(DefaultsKey.brightnessOSDEnabled) private var brightnessOSDEnabled = false
@@ -300,7 +303,20 @@ struct EnergySettings: View {
 
     private var displaysCard: some View {
         let strings = FeatureStrings.brightness(l10n.language)
+        let idleStrings = FeatureStrings.idleDisplayDimming(l10n.language)
         return SettingsCard {
+            SettingsRow(symbol: "sun.min", title: idleStrings.title, caption: idleStrings.caption) {
+                Toggle(idleStrings.title, isOn: $idleDimmingEnabled).labelsHidden()
+            }
+            if idleDimmingEnabled {
+                Stepper(value: $idleDimmingMinutes, in: 1...120) {
+                    Text("\(idleStrings.delay): \(idleDimmingMinutes)")
+                }
+                if idleDimming.waitingForInput {
+                    Text(idleStrings.waiting).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
             SettingsRow(symbol: "display.2", title: strings.enable, caption: strings.enableCaption) {
                 Toggle(strings.enable, isOn: $brightnessEnabled)
                     .labelsHidden()

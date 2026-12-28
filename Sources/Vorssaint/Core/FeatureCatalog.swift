@@ -289,7 +289,7 @@ extension AppFeature {
         case .audioPriority: return [DefaultsKey.audioPriorityOutputEnabled,
                                      DefaultsKey.audioPriorityInputEnabled]
         case .musicBlock: return [DefaultsKey.musicBlockEnabled]
-        case .brightness: return [DefaultsKey.brightnessControlEnabled]
+        case .brightness: return [DefaultsKey.brightnessControlEnabled, DefaultsKey.idleDisplayDimmingEnabled]
         case .extraBrightness: return [DefaultsKey.extraBrightnessEnabled]
         case .bluetoothSleep: return [DefaultsKey.bluetoothSleepEnabled]
         case .windowLayout, .diskImageInstaller, .mixer, .micMute, .keepAwake,
@@ -300,6 +300,14 @@ extension AppFeature {
              .connectedDevices, .fanControl:
             return []
         }
+    }
+
+    /// Preserve the existing brightness command when idle dimming adds a
+    /// second independent switch. Other multi-control features need explicit
+    /// command rows rather than guessing which preference to change.
+    var commandBarToggleKey: String? {
+        if self == .brightness { return DefaultsKey.brightnessControlEnabled }
+        return enabledKeys.count == 1 ? enabledKeys.first : nil
     }
 
     /// Turn on the feature's main behavior at install time. Features with

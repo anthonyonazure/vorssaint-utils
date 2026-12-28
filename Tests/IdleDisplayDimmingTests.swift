@@ -27,6 +27,10 @@ enum IdleDisplayDimmingTests {
     }
 
     static func run(_ expect: (Bool, String) -> Void) {
+        expect(Defaults.registeredDefaults[DefaultsKey.idleDisplayDimmingMinutes] as? Int == 10,
+               "new installs default to a ten-minute interval")
+        expect(AppFeature.brightness.enabledKeys.contains(DefaultsKey.idleDisplayDimmingEnabled),
+               "idle-only dimming engages the display feature and its permission reporting")
         let rig = Rig()
         rig.input()
         rig.now += 599
